@@ -22,6 +22,8 @@
 #include "stm32h7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "bsp_uart.h"
+#include "gamepad_task.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -59,6 +61,8 @@ extern FDCAN_HandleTypeDef hfdcan1;
 extern DMA_HandleTypeDef hdma_spi2_rx;
 extern DMA_HandleTypeDef hdma_spi2_tx;
 extern SPI_HandleTypeDef hspi2;
+extern DMA_HandleTypeDef hdma_uart7_rx;
+extern UART_HandleTypeDef huart7;
 extern TIM_HandleTypeDef htim6;
 
 /* USER CODE BEGIN EV */
@@ -192,6 +196,20 @@ void DMA1_Stream1_IRQHandler(void)
 }
 
 /**
+  * @brief This function handles DMA1 stream2 global interrupt.
+  */
+void DMA1_Stream2_IRQHandler(void)
+{
+  /* USER CODE BEGIN DMA1_Stream2_IRQn 0 */
+
+  /* USER CODE END DMA1_Stream2_IRQn 0 */
+  HAL_DMA_IRQHandler(&hdma_uart7_rx);
+  /* USER CODE BEGIN DMA1_Stream2_IRQn 1 */
+
+  /* USER CODE END DMA1_Stream2_IRQn 1 */
+}
+
+/**
   * @brief This function handles FDCAN1 interrupt 0.
   */
 void FDCAN1_IT0_IRQHandler(void)
@@ -260,6 +278,42 @@ void TIM6_DAC_IRQHandler(void)
   /* USER CODE BEGIN TIM6_DAC_IRQn 1 */
 
   /* USER CODE END TIM6_DAC_IRQn 1 */
+}
+
+/**
+  * @brief This function handles UART7 global interrupt.
+  */
+void UART7_IRQHandler(void)
+{
+  /* USER CODE BEGIN UART7_IRQn 0 */
+  /* 不调 HAL_UART_IRQHandler：HAL_UART_Receive_DMA 会打开 PEIE 和 EIE，
+   * 而 DMA 接收期间 HAL 把任何 PE/FE/NE/ORE 都当 blocking error，会
+   * UART_EndRxTransfer + Abort DMA，串口从此永久静默（IDLE 还在跳，
+   * 但 NDTR 冻结，一个字节都搬不动）。这里自己清标志，坏帧交给 CRC 兜底。 */
+  if ((__HAL_UART_GET_FLAG(&huart7, UART_FLAG_ORE) != RESET) ||
+      (__HAL_UART_GET_FLAG(&huart7, UART_FLAG_PE) != RESET) ||
+      (__HAL_UART_GET_FLAG(&huart7, UART_FLAG_FE) != RESET) ||
+      (__HAL_UART_GET_FLAG(&huart7, UART_FLAG_NE) != RESET))
+  {
+    /* H7 的 USART 有独立 ICR，写 1 就清，不需要读 ISR + 读 RDR 那套序列 */
+    __HAL_UART_CLEAR_FLAG(&huart7, UART_CLEAR_OREF | UART_CLEAR_PEF |
+                                       UART_CLEAR_FEF | UART_CLEAR_NEF);
+    UART_Rx_Error_Isr(&huart7);
+  }
+
+  if (__HAL_UART_GET_FLAG(&huart7, UART_FLAG_IDLE) != RESET)
+  {
+    __HAL_UART_CLEAR_IDLEFLAG(&huart7);
+    UART_Rx_Idle_Isr(&huart7);      /* 只管把 DMA 的新增区间搬进 FIFO */
+    Gamepad_Rx_Notify_FromIsr();    /* 只管唤醒任务，两件事分开 */
+  }
+
+  return; /* 关键：挡在 HAL_UART_IRQHandler 前面，原因见上 */
+  /* USER CODE END UART7_IRQn 0 */
+  HAL_UART_IRQHandler(&huart7);
+  /* USER CODE BEGIN UART7_IRQn 1 */
+
+  /* USER CODE END UART7_IRQn 1 */
 }
 
 /* USER CODE BEGIN 1 */

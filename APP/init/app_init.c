@@ -4,7 +4,7 @@
 #include "fdcan.h"
 #include "main.h"
 #include "spi.h"
-
+#include "usart.h"
 /* 把 CubeMX 配好的外设变成"能用的设备"：IMU 和 CAN。
  * 全部跑在调度器启动之前，所以可以放心用 HAL_Delay 和忙等。 */
 
@@ -24,17 +24,19 @@ static const BMI088_Init_Config_s bmi088_config = {
     .id = NULL,
 };
 
-/* 电机安装方向：false 正装，true 反装（电流和反馈一起取反）。
+/* 电机安装方向：false 正装，true 反装（电流和反馈一起取反，闭环不会发散）。
  *
- * 标法：g_c620_mode 设成 1（开环电流），g_c620_test_motor 逐个试 0~3，
- * 每个给 +0.5A，看转向和"车往前走时这个轮子该转的方向"是否一致。
- * 只改这个数组，不用动 c620.c。 */
+ * 标定方法：车架空，正向转动某个轮子（模拟车往前的滚动方向），
+ * 看 g_c620_speed_rpm[该下标] 的符号。为负就把对应项改 true。
+ * 只改这个数组，不用动 c620.c，也不要去对调电机的三相线。 */
 static const bool c620_reversed[APP_C620_MOTOR_NUM] = {
     false, /* 下标 0 → 电调 ID 1 */
-    false, /* 下标 1 → 电调 ID 2 */
+    true, /* 下标 1 → 电调 ID 2 */
     false, /* 下标 2 → 电调 ID 3 */
-    false, /* 下标 3 → 电调 ID 4 */
+    true, /* 下标 3 → 电调 ID 4 */
 };
+
+static bool App_Init_Gamepad_UART(void);
 
 static bool App_Init_IMU(void) {
   g_bmi088 = BMI088_Register(&bmi088_config);
@@ -90,6 +92,16 @@ bool App_Init_Devices(void) {
   (void)App_Init_CAN; /* 开关关掉时引用一下，避免 -Wunused-function */
 #endif
 
+  /* 串口放在最后：DMA 启动后 IDLE 就会持续来，前面的初始化不要再被打断 */
+#if APP_PAD_ENABLE
+  if (!App_Init_Gamepad_UART()) {
+    g_app_status = APP_UART_INIT_FAILED;
+    return false;
+  }
+#else
+  (void)App_Init_Gamepad_UART; /* 开关关掉时引用一下，避免 -Wunused-function */
+#endif
+
   g_app_status = APP_DEVICES_READY;
   return true;
 }
@@ -103,3 +115,27 @@ C620_Instance *App_Get_C620(uint8_t index) {
 
   return g_c620[index];
 }
+
+/* 定义不放进 #if：App_Init_Devices 的 #else 分支要引用它，
+ * 而 &huart7 是 CubeMX 无条件生成的，不存在依赖问题。 */
+static const UART_Init_Config Gamepad_uart_config = {
+    .handle = &huart7,
+    .id = NULL,
+};
+
+static UART_Instance *g_gamepad_uart = NULL;
+
+/* 调度器启动前就开 DMA，早期字节先进 FIFO 不丢；
+ * 任务起来第一次排空就拿到了。 */
+static bool App_Init_Gamepad_UART(void)
+{
+  g_gamepad_uart = UART_Register(&Gamepad_uart_config);
+  if (g_gamepad_uart == NULL)
+  {
+    return false;
+  }
+
+  return UART_Rx_Start(g_gamepad_uart);
+}
+
+UART_Instance *App_Get_Gamepad_Uart(void) { return g_gamepad_uart; }

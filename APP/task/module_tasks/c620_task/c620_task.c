@@ -42,24 +42,10 @@ float g_c620_speed_integral_ratio = 0.6f;
 float g_c620_ramp_inc = 1.5f;
 float g_c620_ramp_dec = 3.0f;
 
-/* 四轮目标转速（输出轴 rpm），由 C620_UpdateTarget 每帧写。 */
 float g_c620_target_rpm[APP_C620_MOTOR_NUM] = {0};
 
 static Pid_Instance speed_pid[APP_C620_MOTOR_NUM];
 static Slope_Instance s_slope[APP_C620_MOTOR_NUM];
-
-/* ==================== 测试模式 ====================
- * 运行时可切，调试器改 g_c620_mode 即可。顺序：1 → 2 → 3 → 0。 */
-#define C620_MODE_NORMAL 0     /* 解算 → 速度环（跑车） */
-#define C620_MODE_OPEN_LOOP 1  /* 单电机固定电流，验接线/转向 */
-#define C620_MODE_SPEED 2      /* 单电机闭环固定目标，调 PID */
-#define C620_MODE_KINEMATICS 3 /* 只解算，电流保持 0，验公式 */
-
-volatile uint8_t g_c620_mode = C620_MODE_NORMAL;
-
-volatile uint8_t g_c620_test_motor = 0;         /* 0~3，对应电调 ID 1~4 */
-volatile float g_c620_test_current_a = 0.5f;    /* 开环模式电流 */
-volatile float g_c620_test_target_rpm = 100.0f; /* 闭环模式目标 */
 
 TaskHandle_t g_c620_task_handle = NULL;
 
@@ -67,35 +53,7 @@ TaskHandle_t g_c620_task_handle = NULL;
 #define C620_BLOCK_RETRY_MS 2000
 static uint16_t s_block_retry_ms[APP_C620_MOTOR_NUM];
 
-static void C620_AllOff(void) {
-  for (uint8_t i = 0; i < APP_C620_MOTOR_NUM; i++) {
-    C620_SetCurrent(App_Get_C620(i), 0);
-  }
-}
-
-/* 模式 1：不看反馈，直接给指定电机固定电流。 */
-static void C620_OpenLoop(void) {
-  C620_AllOff();
-
-  if (g_c620_test_motor >= APP_C620_MOTOR_NUM) {
-    return;
-  }
-
-  C620_SetCurrent_A(App_Get_C620(g_c620_test_motor), g_c620_test_current_a);
-}
-
-/* 模式 2：只给测试电机目标，其余强制 0。每帧写，方便调试器做阶跃。 */
-static void C620_SpeedTestTarget(void) {
-  for (uint8_t i = 0; i < APP_C620_MOTOR_NUM; i++) {
-    g_c620_target_rpm[i] = 0.0f;
-  }
-
-  if (g_c620_test_motor < APP_C620_MOTOR_NUM) {
-    g_c620_target_rpm[g_c620_test_motor] = g_c620_test_target_rpm;
-  }
-}
-
-/* 车体速度 → 四轮目标。以后接遥控、小陀螺都只改这里。
+/* 车体速度 → 四轮目标。速度来源是 gamepad_control 写的 g_chassis_*。
  * 轮子编号与电调 ID：rpm[0] LF→ID1，[1] RF→ID2，[2] LR→ID3，[3] RR→ID4。 */
 static void C620_UpdateTarget(void) {
   const Chassis_Velocity_t cmd = {g_chassis_vx_mm_s, g_chassis_vy_mm_s,
@@ -189,7 +147,7 @@ static void C620_Publish(void) {
   }
 }
 
-/* 每 1 ms：按模式算电流 → 发送 → 刷镜像。
+/* 每 1 ms：解算目标 → 速度环 → 发送 → 刷镜像。
  * 用 vTaskDelayUntil 而不是 vTaskDelay：前者补偿本帧耗时，周期严格 1 ms。 */
 void C620_Task(void *argument) {
   (void)argument;
@@ -206,28 +164,8 @@ void C620_Task(void *argument) {
   TickType_t last_wake = xTaskGetTickCount();
 
   for (;;) {
-    switch (g_c620_mode) {
-      case C620_MODE_OPEN_LOOP:
-        C620_OpenLoop();
-        break;
-
-      case C620_MODE_KINEMATICS:
-        /* 只验公式，电流保持 0，轮子不转 */
-        C620_UpdateTarget();
-        C620_AllOff();
-        break;
-
-      case C620_MODE_SPEED:
-        C620_SpeedTestTarget();
-        C620_SpeedLoop();
-        break;
-
-      case C620_MODE_NORMAL:
-      default:
-        C620_UpdateTarget();
-        C620_SpeedLoop();
-        break;
-    }
+    C620_UpdateTarget();
+    C620_SpeedLoop();
 
     /* 掉线/故障的电机会被 C620_SendAll 内部强制写 0 */
     if (C620_SendAll(&hfdcan1) != HAL_OK) {

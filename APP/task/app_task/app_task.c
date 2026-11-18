@@ -8,6 +8,8 @@
 #include "app_init.h"
 #include "bmi088_task.h"
 #include "c620_task.h"
+#include "gamepad_control.h"
+#include "gamepad_task.h"
 
 /* 所有任务的栈、优先级、句柄集中在这张表里，一眼看全系统资源分配。
  * 任务函数本身在各自模块里，这里只管"按什么参数把它跑起来"。
@@ -27,6 +29,15 @@ static const Task_Config_s task_table[] = {
     {BMI088_Task, "bmi088", 512, 54, &g_bmi088_task_handle},
 #if APP_CAN_ENABLE
     {C620_Task, "c620", 384, 50, &g_c620_task_handle},
+#endif
+#if APP_PAD_ENABLE
+    {Gamepad_Task, "gamepad", 384, 45, &g_gamepad_task_handle},
+#endif
+#if (APP_PAD_ENABLE && APP_GAMEPAD_CONTROL_ENABLE)
+    /* 优先级 48：必须高于 gamepad(45) 才能及时把新数据送进控制环，
+     * 又必须低于 c620(50)，绝对不能抢 1 kHz 速度环的节拍。 */
+    {Gamepad_Control_Task, "gamepad_ctl", 256, 48,
+     &g_gamepad_control_task_handle},
 #endif
 };
 
