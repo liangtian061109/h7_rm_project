@@ -35,11 +35,6 @@ extern float g_chassis_wheel_diameter_mm; /* 轮子直径，mm */
 extern float g_chassis_wheel_base_mm;     /* 轴距，mm */
 extern float g_chassis_track_width_mm;    /* 轮距，mm */
 
-/* 速度指令，正常运行时由遥控器/上位机写 */
-extern float g_chassis_vx_mm_s;
-extern float g_chassis_vy_mm_s;
-extern float g_chassis_wz_rad_s;
-
 float Chassis_Mm_S_To_Rpm(float mm_s);
 float Chassis_Rpm_To_Mm_S(float rpm);
 

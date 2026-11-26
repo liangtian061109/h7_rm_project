@@ -100,6 +100,7 @@ int main(void)
   MX_SPI2_Init();
   MX_FDCAN1_Init();
   MX_UART7_Init();
+  MX_SPI6_Init();
   /* USER CODE BEGIN 2 */
   /* 设备注册 + 传感器初始化（内部用 HAL_Delay，必须在启动调度器之前） */
   if (!App_Init_Devices()) {

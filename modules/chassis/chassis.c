@@ -10,10 +10,6 @@ float g_chassis_wheel_diameter_mm = 85.0f;
 float g_chassis_wheel_base_mm = 346.0f;
 float g_chassis_track_width_mm = 346.0f;
 
-float g_chassis_vx_mm_s = 0.0f;
-float g_chassis_vy_mm_s = 0.0f;
-float g_chassis_wz_rad_s = 0.0f;
-
 float Chassis_Mm_S_To_Rpm(float mm_s) {
   /* rpm = (mm/s × 60) / (π·D) */
   return (mm_s * 60.0f) / (CHASSIS_PI * g_chassis_wheel_diameter_mm);

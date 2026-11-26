@@ -1,0 +1,67 @@
+#ifndef ROBOT_MSG_BUS_H
+#define ROBOT_MSG_BUS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "main.h"
+
+/* 【唯一写者】：bmi088_task */
+typedef struct {
+  float roll_deg;
+  float pitch_deg;
+  float yaw_deg;       /* [-180, 180] */
+  float yaw_total_deg; /* 连续多圈角度 */
+  float yaw_rate_dps;
+  bool zero_ready;     /* 零点标定完成 */
+} Bus_IMU_State;
+
+/* 【唯一写者】：gamepad_control   【读者】：c620_task */
+typedef struct {
+  float vx_mm_s;  /* +车头 */
+  float vy_mm_s;  /* +车左 */
+  float wz_rad_s; /* +逆时针 */
+} Bus_Chassis_Cmd;
+
+/* 【唯一写者】：gamepad_task */
+typedef struct {
+  float lx;
+  float ly;
+  float rx;
+  float ry;
+  float lt;
+  float rt;
+  uint16_t buttons;
+  bool online;
+} Bus_Gamepad_Data;
+
+/* 【唯一写者】：c620_task */
+typedef struct {
+  bool all_online;
+} Bus_Motor_State;
+
+typedef struct {
+  Bus_IMU_State imu_state;
+  Bus_Chassis_Cmd chassis_cmd;
+  Bus_Gamepad_Data gamepad_data;
+  Bus_Motor_State motor_state;
+} Bus_Robot_Bus;
+
+extern Bus_Robot_Bus g_robot_bus;
+
+#define BUS_Publish(topic, src_ptr)                                            \
+  do {                                                                         \
+    uint32_t primask = __get_PRIMASK();                                        \
+    __disable_irq();                                                           \
+    (topic) = *(src_ptr);                                                      \
+    __set_PRIMASK(primask);                                                    \
+  } while (0)
+
+#define BUS_SUBSCRIBE(topic, dst_ptr)                                          \
+  do {                                                                         \
+    uint32_t primask = __get_PRIMASK();                                        \
+    __disable_irq();                                                           \
+    *(dst_ptr) = (topic);                                                      \
+    __set_PRIMASK(primask);                                                    \
+  } while (0)
+
+#endif
