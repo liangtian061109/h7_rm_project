@@ -37,7 +37,7 @@
 
 - [x] **底层驱动**：`bsp_can`、`bsp_spi`（`RAM_D1 .dma_buffer`）、`bsp_uart`（环形 FIFO + 溢出自愈）
 - [x] **姿态解算**：BMI088 1.6 kHz 中断采样 + VQF 姿态融合 + DWT 微秒级 `dt` + 上电静止零位标定（`zero_ready`）+ 连续多圈偏航角 `yaw_total_deg`
-- [x] **底盘基础闭环**：麦轮逆运动学 `Chassis_Solve` + 正运动学 `Chassis_Forward`（实测车速反馈）+ 1 kHz C620 速度闭环（含粘滞前馈 `kf`、加减速斜坡 `slope`、堵转检测自动重试）
+- [x] **底盘基础闭环**：麦轮逆运动学 `Chassis_Solve` + 正运动学 `Chassis_Forward`（实测车速反馈）+ 1 kHz C620 速度闭环（含粘滞前馈 `kf` + 库伦静摩擦前馈 `kc`、加减速斜坡 `slope`、堵转检测自动重试）
 - [x] **遥控与消息黑板**：36 字节 CRC16 手柄协议解析 + 50ms 失联保护 + `robot_msg_bus` 整车黑板总线
 - [x] **WS2812 状态指示灯 (`led_task`)**：
   * 黄灯闪烁：IMU 上电静止零位标定中（勿动车）
@@ -49,23 +49,17 @@
 
 ## 三、 下一步开发顺序与详细实现指南
 
-### 当前正在写：阶段 1.2 —— 库伦静摩擦阻力前馈（消除麦轮起步死区）
+### 阶段 1.2（代码已完成，待上地标定） —— 库伦静摩擦阻力前馈实测标定法
 
-* **背景原理**：底盘采用**“保留 4 轮速度内环 + 库伦/粘滞双摩擦前馈 + 外环陀螺仪闭环”**方案（兼顾麦轮直线刚性、坡道驻车不溜车与力矩控制的丝滑起步手感）。
-* **摩擦前馈公式**：
-  $$I_{\text{ff}} = k_f \cdot \omega_{\text{target}} + I_{\text{coulomb}}(\omega_{\text{target}})$$
-  其中在 $\pm 5\text{ rpm}$ 内做线性斜坡过渡防止零速附近正负跳变抖动：
-  * $\omega_{\text{target}} > 5$：补 $+k_c$
-  * $\omega_{\text{target}} < -5$：补 $-k_c$
-  * $|\omega_{\text{target}}| \le 5$：补 $\frac{\omega_{\text{target}}}{5.0} \cdot k_c$
-* **待修改的 3 个位置**：
-  1. `modules/PID/pid.h`：`Pid_Instance` 增加 `float kc;`
-  2. `modules/PID/pid.c`：`Pid_Init` 中 `pid->kc = 0.0f;`，`Pid_Control` 中计算 `coulomb_ff` 并加进 `ff_out`
-  3. `APP/task/module_tasks/c620_task/c620_task.c`：增加全局调参量 `float g_c620_speed_kc = 250.0f;` 并在 `C620_SpeedLoop` 中同步给 `speed_pid[i].kc`
+* **前馈公式**：$I_{\text{ff}} = k_f \cdot \omega_{\text{target}} + I_{\text{coulomb}}(\omega_{\text{target}})$（$\pm 5\text{ rpm}$ 内线性斜坡过渡防抖）
+* **落地标定步骤**（在真实场地上测试，临时将 `app_init.h` 中 `APP_GAMEPAD_CONTROL_ENABLE` 设为 `0`，通过调试器改 `g_robot_bus.chassis_cmd.vx_mm_s`）：
+  1. **测 `g_c620_speed_kc`**：令 `kp = ki = kf = kc = 0`，给 `vx_mm_s = 100.0f`（约 26 rpm），从 50 起逐步增大 `kc` 直至四轮刚好破除静摩擦慢速蠕动，取 `临界值 × 0.8`（默认 `250.0f`）。
+  2. **测 `g_c620_speed_kf`**：保持 `kp = ki = 0`，给 `vx_mm_s = 600.0f`，微调 `kf` 使实测 `vx_real_mm_s` 达到目标的 85%~90%。
+  3. **恢复 `kp / ki`**：观察 `g_c620_pid_integral[0..3]`，正常应在 `0` 附近小幅波动（±60 内）。
 
 ---
 
-### 阶段 1.3 —— 底盘陀螺仪闭环（直线锁航向 + 陀螺仪小陀螺 + 模式切换）
+### 当前下一步：阶段 1.3 —— 底盘陀螺仪闭环（直线锁航向 + 陀螺仪小陀螺 + 模式切换）
 
 在 `gamepad_control.c` 中订阅 `g_robot_bus.imu_state`（零新硬件）：
 1. **上电校准门禁**：`!imu.zero_ready` 时强制调用 `Gamepad_Control_Stop()` 不发车速。

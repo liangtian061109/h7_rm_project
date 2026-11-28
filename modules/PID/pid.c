@@ -12,6 +12,7 @@ void Pid_Init(Pid_Instance *pid, float kp, float ki, float kd, float kf,
   pid->ki = ki;
   pid->kd = kd;
   pid->kf = kf;
+  pid->kc = 0;
   pid->out_max = out_max;
   pid->integral_max = integral_max;
 
@@ -59,7 +60,16 @@ float Pid_Control(Pid_Instance *pid, float target, float actual, float dt) {
     return 0.0f;
   }
 
-  const float ff_out = pid->kf * target;
+  float coulomb_ff = 0.0f;
+  if (target > 5.0f) {
+    coulomb_ff = pid->kc;
+  } else if (target < -5.0f) {
+    coulomb_ff = -pid->kc;
+  } else {
+    coulomb_ff = (target / 5.0f) * pid->kc;
+  }
+  const float ff_out = pid->kf * target + coulomb_ff;
+
   const float p_out = pid->kp * pid->err;
   const float d_out = pid->kd * (pid->err - pid->last_err) / dt;
   const float out_unsat = p_out + pid->integral + d_out + ff_out;
@@ -91,7 +101,8 @@ float Pid_Control(Pid_Instance *pid, float target, float actual, float dt) {
 
   pid->last_err = pid->err;
 
-  /* 堵转：四个条件全满足才累加时间，任一不满足就清零并解除，卡阻消失能自动恢复 */
+  /* 堵转：四个条件全满足才累加时间，任一不满足就清零并解除，卡阻消失能自动恢复
+   */
   const int target_demand = fabsf(target) > pid->block_target_min;
   const int speed_low = fabsf(actual) < pid->block_speed_max;
   const int output_saturated = fabsf(out) >= pid->out_max * 0.99f;

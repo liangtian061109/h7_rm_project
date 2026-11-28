@@ -19,6 +19,7 @@ float g_c620_speed_kp = 120.0f;
 float g_c620_speed_ki = 30.0f;
 float g_c620_speed_kd = 0.0f;
 float g_c620_speed_kf = 3.0f;
+float g_c620_speed_kc = 250.0f;
 float g_c620_speed_integral_ratio = 0.6f;
 
 float g_c620_ramp_inc = 1.5f;
@@ -62,6 +63,7 @@ static void C620_SpeedLoop(void) {
     speed_pid[i].ki = g_c620_speed_ki;
     speed_pid[i].kd = g_c620_speed_kd;
     speed_pid[i].kf = g_c620_speed_kf;
+    speed_pid[i].kc = g_c620_speed_kc;
     speed_pid[i].out_max = out_max;
     speed_pid[i].integral_max = integral_max;
 

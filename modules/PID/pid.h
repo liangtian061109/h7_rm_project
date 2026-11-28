@@ -14,9 +14,8 @@ typedef struct {
   float ki;
   float kd;
 
-  /* 前馈：out += kf * target。标定值 = 稳态电流 / 目标转速。 */
-  float kf;
-
+  float kf;           /* 摩擦前馈：out += kf * target */
+  float kc;           /* 静摩擦前馈：抵消起步死区 */
   float out_max;      /* 输出限幅，正负对称 */
   float integral;     /* 积分项（已乘 ki） */
   float integral_max; /* 积分项限幅 */
