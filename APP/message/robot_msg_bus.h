@@ -1,9 +1,9 @@
 #ifndef ROBOT_MSG_BUS_H
 #define ROBOT_MSG_BUS_H
 
+#include "main.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include "main.h"
 
 /* 【唯一写者】：bmi088_task */
 typedef struct {
@@ -12,7 +12,7 @@ typedef struct {
   float yaw_deg;       /* [-180, 180] */
   float yaw_total_deg; /* 连续多圈角度 */
   float yaw_rate_dps;
-  bool zero_ready;     /* 零点标定完成 */
+  bool zero_ready; /* 零点标定完成 */
 } Bus_IMU_State;
 
 /* 【唯一写者】：gamepad_control   【读者】：c620_task */
@@ -36,6 +36,9 @@ typedef struct {
 
 /* 【唯一写者】：c620_task */
 typedef struct {
+  float vx_real_mm_s;  /* 实测车体前进速度 (mm/s) */
+  float vy_real_mm_s;  /* 实测车体左移速度 (mm/s) */
+  float wz_real_rad_s; /* 实测车体自转角速度 (rad/s) */
   bool all_online;
 } Bus_Motor_State;
 

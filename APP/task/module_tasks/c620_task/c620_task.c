@@ -108,13 +108,16 @@ static void C620_SpeedLoop(void) {
 
 static void C620_Publish(void) {
   Bus_Motor_State state = {.all_online = true};
-
+  Chassis_Wheel_Rpm_t real_wheel = {0};
   for (uint8_t i = 0; i < APP_C620_MOTOR_NUM; i++) {
     const C620_Instance *motor = App_Get_C620(i);
     if (motor == NULL) {
       state.all_online = false;
       continue;
     }
+
+    real_wheel.rpm[i] =
+        motor->measure.speed_rpm_out; /* 收集第 i 个轮子的实测转速 */
 
     g_c620_angle_deg[i] = motor->measure.angle_deg;
     g_c620_speed_rpm[i] = motor->measure.speed_rpm_out;
@@ -126,6 +129,11 @@ static void C620_Publish(void) {
       state.all_online = false;
     }
   }
+  Chassis_Velocity_t real_vel = {0};
+  Chassis_Forward(&real_wheel, &real_vel);
+  state.vx_real_mm_s = real_vel.vx_mm_s;
+  state.vy_real_mm_s = real_vel.vy_mm_s;
+  state.wz_real_rad_s = real_vel.wz_rad_s;
 
   BUS_Publish(g_robot_bus.motor_state, &state);
 }

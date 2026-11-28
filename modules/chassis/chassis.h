@@ -42,5 +42,6 @@ float Chassis_Rpm_To_Mm_S(float rpm);
  * 辊子和轮轴成 45°，每项乘 1/√2；自转项用轮子到中心的距离 d，
  * 不是 (轴距+轮距)/2 —— 那个偏大 41%，自转会转太快。 */
 void Chassis_Solve(const Chassis_Velocity_t *cmd, Chassis_Wheel_Rpm_t *out);
-
+/* 正运动学：四轮实际转速 → 车体实际速度 */
+void Chassis_Forward(const Chassis_Wheel_Rpm_t *wheel, Chassis_Velocity_t *out);
 #endif
