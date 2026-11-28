@@ -49,13 +49,49 @@
 
 ## 三、 下一步开发顺序与详细实现指南
 
-### 阶段 1.2（代码已完成，待上地标定） —— 库伦静摩擦阻力前馈实测标定法
+### 阶段 1.2（代码已完成，上楼实测手册） —— 指示灯验收 & 摩擦前馈标定步骤
 
-* **前馈公式**：$I_{\text{ff}} = k_f \cdot \omega_{\text{target}} + I_{\text{coulomb}}(\omega_{\text{target}})$（$\pm 5\text{ rpm}$ 内线性斜坡过渡防抖）
-* **落地标定步骤**（在真实场地上测试，临时将 `app_init.h` 中 `APP_GAMEPAD_CONTROL_ENABLE` 设为 `0`，通过调试器改 `g_robot_bus.chassis_cmd.vx_mm_s`）：
-  1. **测 `g_c620_speed_kc`**：令 `kp = ki = kf = kc = 0`，给 `vx_mm_s = 100.0f`（约 26 rpm），从 50 起逐步增大 `kc` 直至四轮刚好破除静摩擦慢速蠕动，取 `临界值 × 0.8`（默认 `250.0f`）。
-  2. **测 `g_c620_speed_kf`**：保持 `kp = ki = 0`，给 `vx_mm_s = 600.0f`，微调 `kf` 使实测 `vx_real_mm_s` 达到目标的 85%~90%。
-  3. **恢复 `kp / ki`**：观察 `g_c620_pid_integral[0..3]`，正常应在 `0` 附近小幅波动（±60 内）。
+#### A. WS2812 状态灯上电验收
+1. 板子平放不动上电：前 2.5~3 秒应**黄灯闪烁**（陀螺仪零位标定中，勿碰车）；
+2. 标定完成后：
+   * 若 24V 电机未通电或任意 C620 掉线 $\rightarrow$ **红灯闪烁**；
+   * 若 4 个电机全部在线、手柄未开 $\rightarrow$ **蓝灯常亮**；
+   * 手柄连上且在线 $\rightarrow$ **绿灯常亮**。
+
+#### B. 摩擦阻力前馈（`kc` & `kf`）落地实测标定步骤
+> **前提准备**：
+> 1. **必须将车放在真实比赛地面上测**（架空测无地面正压力，摩擦力不准），车前留出 1 米空地；
+> 2. 临时将 `APP/init/app_init.h` 中的 `#define APP_GAMEPAD_CONTROL_ENABLE` 改为 `0` 编译烧录（防止手柄控制任务每 10ms 把 `chassis_cmd` 刷回 0）；
+> 3. 在调试器 Watch 窗口添加以下变量：
+>    * `g_c620_speed_kp`、`g_c620_speed_ki`、`g_c620_speed_kf`、`g_c620_speed_kc`
+>    * `g_robot_bus.chassis_cmd.vx_mm_s`（发测试车速）
+>    * `g_robot_bus.motor_state.vx_real_mm_s`（看正解算实测车速）
+>    * `g_c620_speed_rpm`（看 4 个轮子各自转速）
+>    * `g_c620_pid_integral`（看 4 个轮子积分项）
+
+1. **第一步：测起步静摩擦 `g_c620_speed_kc`**
+   * 在 Watch 窗口将 `g_c620_speed_kp = 0`、`g_c620_speed_ki = 0`、`g_c620_speed_kf = 0`、`g_c620_speed_kc = 0`；
+   * 令 `g_robot_bus.chassis_cmd.vx_mm_s = 100.0f`（对应轮速约 26 rpm > 5 rpm 过渡区，确保吃满 `+kc`）；
+   * 将 `g_c620_speed_kc` 从 `50 -> 100 -> 150 -> 200 -> 250...` 逐步每次 `+50` 往上加，观察 `g_c620_speed_rpm[0..3]` 各自刚开始变成非零（车轮开始慢速蠕动）时的临界值。
+   * **如果四个轮子临界值不一样怎么填？**
+     * **相差不大（20% 以内，如 `280 ~ 340`）**：按**最小（最松、最先转）的那个轮子临界值 × 0.8** 填入 `g_c620_speed_kc`（例如 `280 × 0.8 ≈ 220`），绝不按最大值填以免松的轮子过补偿乱窜，剩余小差距交给 `kp` 1ms 内抹平。
+     * **前后配重/减速箱差距很大（如前轮 `220` 就转、后轮要 `420` 才转）**：将 `c620_task.c` 里的 `g_c620_speed_kc` 改为 4 元素数组：
+       ```c
+       float g_c620_speed_kc[APP_C620_MOTOR_NUM] = {250.0f, 250.0f, 250.0f, 250.0f};
+       // C620_SpeedLoop 循环内改为：
+       speed_pid[i].kc = g_c620_speed_kc[i];
+       ```
+       把测出的 4 个轮子临界值分别 `× 0.8` 填入对应下标即可彻底消除配重与个体差异。
+
+2. **第二步：测粘滞阻尼前馈 `g_c620_speed_kf`**
+   * 保持 `kp = 0`、`ki = 0`，填好刚测出的 `kc`；
+   * 令 `g_robot_bus.chassis_cmd.vx_mm_s = 600.0f`（测试完及时改回 `0` 停车）；
+   * 微调 `g_c620_speed_kf`（默认 `3.0f`），使实测车速 `g_robot_bus.motor_state.vx_real_mm_s` 光靠前馈就能稳定跑到目标的 **85% ~ 90%（约 `510 ~ 540 mm/s`）**。
+
+3. **第三步：恢复闭环检验成果**
+   * 先把 `vx_mm_s` 改回 `0`，再将 `g_c620_speed_kp` 改回 `120.0f`、`g_c620_speed_ki` 改回 `30.0f`；
+   * 把测试好的 `kc` 和 `kf` 数值写回 `c620_task.c` 源码固定下来，并将 `APP_GAMEPAD_CONTROL_ENABLE` 改回 `1`；
+   * 用手柄慢推/快推测试：观察 `g_c620_pid_integral[0..3]`，调准后积分项全程只会在 **`0` 附近小范围（±60 内）浮动**，轻推摇杆零死区起步、松手干脆刹停。
 
 ---
 
