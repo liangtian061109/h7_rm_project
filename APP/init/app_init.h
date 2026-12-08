@@ -7,6 +7,7 @@
 #include "bsp_uart.h"
 #include "c620.h"
 #include "ws2812.h"
+#include "power_meter.h"
 
 #define APP_C620_MOTOR_NUM 4
 
@@ -21,6 +22,8 @@ typedef enum {
   APP_IMU_INIT_FAILED,
   APP_CAN_INIT_FAILED,
   APP_UART_INIT_FAILED,
+  APP_GAMEPAD_CONTROL_INIT_FAILED,
+  APP_POWER_METER_INIT_FAILED,
   APP_TASK_CREATE_FAILED,
   APP_READY,
 } App_Status_t;
@@ -31,5 +34,6 @@ bool App_Init_Devices(void);
 BMI088_Instance *App_Get_BMI088(void);
 C620_Instance *App_Get_C620(uint8_t index);
 UART_Instance *App_Get_Gamepad_Uart(void);
+Power_Meter_Instance *App_Get_Power_Meter(void);
 
 #endif

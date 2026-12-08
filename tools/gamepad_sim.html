@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RM H7 模拟手柄上位机 (Web Serial · 36B CRC16)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #38bdf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0; padding: 18px;
+      background: var(--bg); color: var(--fg);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 16px;
+    }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .between { justify-content: space-between; }
+    h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    select, button, input[type="range"] {
+      background: var(--bg); color: var(--fg);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s; }
+    button:hover { border-color: var(--primary); }
+    button.primary { background: var(--primary); color: #0b1220; border-color: var(--primary); }
+    button.danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+    button.active { background: var(--warn); color: #0b1220; border-color: var(--warn); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); display: inline-block; }
+    .dot.on { background: var(--success); box-shadow: 0 0 8px var(--success); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+    .stick-box { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .stick-pad {
+      width: 210px; height: 210px; border-radius: 50%;
+      background: radial-gradient(circle, #0f172a 0%, #162033 100%);
+      border: 2px solid var(--border); position: relative; touch-action: none;
+    }
+    .stick-pad::before, .stick-pad::after {
+      content: ""; position: absolute; background: rgba(148,163,184,0.2);
+    }
+    .stick-pad::before { left: 50%; top: 8px; bottom: 8px; width: 1px; }
+    .stick-pad::after { top: 50%; left: 8px; right: 8px; height: 1px; }
+    .knob {
+      width: 54px; height: 54px; border-radius: 50%;
+      background: var(--primary); border: 3px solid #e0f2fe;
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%); pointer-events: none;
+      box-shadow: 0 4px 14px rgba(56,189,248,0.4);
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; }
+    .pad-btn { padding: 10px 6px; font-size: 13px; border-radius: 8px; }
+    .pad-btn.pressed { background: var(--primary); color: #0b1220; border-color: var(--primary); }
+    .pill {
+      font-size: 12px; padding: 3px 9px; border-radius: 999px;
+      background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+    }
+    .hex {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; word-break: break-all; color: #7dd3fc; line-height: 1.5;
+    }
+    .kbd {
+      display: inline-block; padding: 1px 6px; border-radius: 4px;
+      background: var(--bg); border: 1px solid var(--border);
+      font-family: ui-monospace, monospace; font-size: 11px; color: var(--fg);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Top Connection Bar -->
+    <div class="card row between">
+      <div>
+        <h1>RM H7 模拟手柄上位机</h1>
+        <div class="sub">36B 帧协议 (AA 55 + 8×float32 + CRC16-CCITT) · 兼容 H7 UART7 &amp; 物理手柄直通</div>
+      </div>
+      <div class="row">
+        <span class="dot" id="connDot"></span>
+        <span id="connText" class="mono" style="color:var(--muted)">未连接</span>
+        <select id="baud">
+          <option value="921600">921600 bps</option>
+          <option value="460800">460800 bps</option>
+          <option value="115200" selected>115200 bps</option>
+        </select>
+        <select id="parity">
+          <option value="even">Even (8E1)</option>
+          <option value="none" selected>None (8N1)</option>
+        </select>
+        <select id="rate">
+          <option value="50" selected>50 Hz (20ms)</option>
+          <option value="100">100 Hz (10ms)</option>
+          <option value="20">20 Hz (50ms)</option>
+        </select>
+        <button id="btnConnect" class="primary">连接串口</button>
+      </div>
+    </div>
+
+    <!-- Speed & Safety Bar -->
+    <div class="card row between">
+      <div class="row">
+        <button id="btnCtrlToggle" class="primary">🟢 控制已开启</button>
+        <label class="row" style="font-size:13px;">
+          键盘油门比例
+          <input id="scale" type="range" min="10" max="100" step="5" value="40" style="width:120px;padding:0;" />
+          <strong id="scaleVal" class="mono" style="width:42px;">40%</strong>
+        </label>
+        <label class="row" style="font-size:13px;cursor:pointer;">
+          <input id="chkValid" type="checkbox" checked />
+          <code>valid=1</code>
+        </label>
+        <span id="hwPadBadge" class="pill">物理手柄：未检测到</span>
+      </div>
+      <div class="row">
+        <span class="pill mono">TX: <strong id="txCount">0</strong> 帧</span>
+        <button id="btnEstop" class="danger">Space 急停归零</button>
+      </div>
+    </div>
+
+    <!-- Main Controller Area -->
+    <div class="grid">
+      <!-- Left Stick -->
+      <div class="card stick-box">
+        <div class="row between" style="width:100%;">
+          <strong>左摇杆（平移 LX / LY）</strong>
+          <span class="mono" id="leftReadout" style="color:var(--muted)">LX:0 LY:0</span>
+        </div>
+        <div class="stick-pad" id="leftPad"><div class="knob" id="leftKnob"></div></div>
+        <div class="sub">
+          键盘：<span class="kbd">W</span> 前 <span class="kbd">S</span> 后 <span class="kbd">A</span> 左 <span class="kbd">D</span> 右
+        </div>
+      </div>
+
+      <!-- Center Buttons & Triggers -->
+      <div class="card stick-box" style="justify-content:space-between;">
+        <div class="row between" style="width:100%;">
+          <strong>按键 &amp; 扳机</strong>
+          <span class="mono" id="btnReadout" style="color:var(--primary)">0x0000</span>
+        </div>
+
+        <div class="btn-grid">
+          <button class="pad-btn" data-bit="8">LB (0x0100)</button>
+          <button class="pad-btn" data-bit="15">Y (0x8000)</button>
+          <button class="pad-btn" data-bit="9">RB (0x0200)</button>
+          <button class="pad-btn" data-bit="14" id="btnX">X 小陀螺</button>
+          <button class="pad-btn" data-bit="12">A (0x1000)</button>
+          <button class="pad-btn" data-bit="13">B (0x2000)</button>
+          <button class="pad-btn" data-bit="2">← 左</button>
+          <button class="pad-btn" data-bit="0">↑ 上</button>
+          <button class="pad-btn" data-bit="3">→ 右</button>
+        </div>
+
+        <div style="width:100%;display:flex;flex-direction:column;gap:8px;">
+          <div class="row between mono">
+            <span>LT (0~255)</span><span id="ltVal">0</span>
+          </div>
+          <input id="slLt" type="range" min="0" max="255" value="0" style="width:100%;padding:0;" />
+          <div class="row between mono">
+            <span>RT (0~255)</span><span id="rtVal">0</span>
+          </div>
+          <input id="slRt" type="range" min="0" max="255" value="0" style="width:100%;padding:0;" />
+        </div>
+        <div class="sub">键盘按 <span class="kbd">X</span> 触发 X 键（小陀螺切换）</div>
+      </div>
+
+      <!-- Right Stick -->
+      <div class="card stick-box">
+        <div class="row between" style="width:100%;">
+          <strong>右摇杆（旋转 RX / RY）</strong>
+          <span class="mono" id="rightReadout" style="color:var(--muted)">RX:0 RY:0</span>
+        </div>
+        <div class="stick-pad" id="rightPad"><div class="knob" id="rightKnob"></div></div>
+        <div class="sub">
+          键盘：<span class="kbd">Q</span> 左转 <span class="kbd">E</span> 右转
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Hex Packet Monitor -->
+    <div class="card" style="display:flex;flex-direction:column;gap:6px;">
+      <div class="row between">
+        <strong style="font-size:13px;">实时 36 字节帧预览（每周期发送）</strong>
+        <span class="sub">需使用 Chrome / Edge 浏览器打开（支持 Web Serial API）</span>
+      </div>
+      <div id="hexView" class="hex mono">--</div>
+    </div>
+  </div>
+
+  <script>
+    // Protocol matches modules/Gamepad/Gamepad.c exactly
+    function crc16Ccitt(bytes, len) {
+      let crc = 0xFFFF;
+      for (let i = 0; i < len; i++) {
+        crc ^= (bytes[i] << 8);
+        for (let b = 0; b < 8; b++) {
+          crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xFFFF) : ((crc << 1) & 0xFFFF);
+        }
+      }
+      return crc;
+    }
+
+    function buildFrame(lx, ly, rx, ry, lt, rt, buttons, valid) {
+      const buf = new ArrayBuffer(36);
+      const u8 = new Uint8Array(buf);
+      const dv = new DataView(buf);
+      u8[0] = 0xAA;
+      u8[1] = 0x55;
+      dv.setFloat32(2,  lx, true);
+      dv.setFloat32(6,  ly, true);
+      dv.setFloat32(10, rx, true);
+      dv.setFloat32(14, ry, true);
+      dv.setFloat32(18, lt, true);
+      dv.setFloat32(22, rt, true);
+      dv.setFloat32(26, buttons, true);
+      dv.setFloat32(30, valid ? 1.0 : 0.0, true);
+      const crc = crc16Ccitt(u8, 34);
+      dv.setUint16(34, crc, true); // little-endian, matches Gamepad.c:70-71
+      return u8;
+    }
+
+    const state = {
+      dragL: { active: false, x: 0, y: 0 },
+      dragR: { active: false, x: 0, y: 0 },
+      keys: new Set(),
+      mouseBtns: 0,
+      txCount: 0,
+      ctrlEnabled: true
+    };
+
+    // Use inline Web Worker timer so Chrome/Edge won't throttle TX to 1Hz in background tabs
+    const workerCode = `
+      let t = null;
+      self.onmessage = (e) => {
+        if (e.data.cmd === 'start') {
+          if (t) clearInterval(t);
+          t = setInterval(() => self.postMessage('tick'), e.data.ms);
+        } else if (e.data.cmd === 'stop') {
+          if (t) { clearInterval(t); t = null; }
+        }
+      };
+    `;
+    const txWorker = new Worker(URL.createObjectURL(new Blob([workerCode], { type: 'application/javascript' })));
+
+    let port = null;
+    let writer = null;
+    let writing = false;
+
+    const $ = id => document.getElementById(id);
+
+    function updateCtrlBtn() {
+      const btn = $('btnCtrlToggle');
+      if (state.ctrlEnabled) {
+        btn.textContent = '🟢 控制已开启';
+        btn.className = 'primary';
+      } else {
+        btn.textContent = '⏸️ 控制已关闭（仅保活）';
+        btn.className = 'active';
+      }
+    }
+    $('btnCtrlToggle').addEventListener('click', () => {
+      state.ctrlEnabled = !state.ctrlEnabled;
+      if (!state.ctrlEnabled) {
+        state.keys.clear();
+        state.mouseBtns = 0;
+      }
+      updateCtrlBtn();
+    });
+
+    function setConnected(ok, msg) {
+      $('connDot').className = ok ? 'dot on' : 'dot';
+      $('connText').textContent = msg;
+      $('btnConnect').textContent = ok ? '断开串口' : '连接串口';
+      $('btnConnect').className = ok ? 'danger' : 'primary';
+    }
+
+    async function toggleSerial() {
+      if (port) {
+        txWorker.postMessage({ cmd: 'stop' });
+        try { if (writer) { writer.releaseLock(); writer = null; } } catch {}
+        try { await port.close(); } catch {}
+        port = null;
+        setConnected(false, '已断开');
+        return;
+      }
+      if (!('serial' in navigator)) {
+        alert('当前浏览器不支持 Web Serial API，请使用 Chrome 或 Edge 浏览器打开！');
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({
+          baudRate: parseInt($('baud').value, 10),
+          dataBits: 8,
+          stopBits: 1,
+          parity: $('parity').value
+        });
+        writer = port.writable.getWriter();
+        state.txCount = 0;
+        setConnected(true, `已连接 (${$('baud').value})`);
+        startTxLoop();
+      } catch (e) {
+        port = null;
+        setConnected(false, '连接失败');
+        console.error(e);
+      }
+    }
+
+    txWorker.onmessage = async () => {
+      const f = computeOutputs();
+      const frame = buildFrame(f.lx, f.ly, f.rx, f.ry, f.lt, f.rt, f.buttons, f.valid);
+      updateUI(f, frame);
+      if (writer && !writing) {
+        writing = true;
+        try {
+          await writer.write(frame);
+          state.txCount++;
+          $('txCount').textContent = state.txCount;
+        } catch (e) {
+          console.error('TX error:', e);
+          toggleSerial();
+        } finally {
+          writing = false;
+        }
+      }
+    };
+
+    function startTxLoop() {
+      const hz = parseInt($('rate').value, 10);
+      txWorker.postMessage({ cmd: 'start', ms: Math.round(1000 / hz) });
+    }
+
+    $('btnConnect').addEventListener('click', toggleSerial);
+    $('rate').addEventListener('change', () => { if (port) startTxLoop(); });
+    $('scale').addEventListener('input', () => { $('scaleVal').textContent = $('scale').value + '%'; });
+
+    $('btnEstop').addEventListener('click', () => {
+      state.keys.clear();
+      state.dragL.x = state.dragL.y = 0;
+      state.dragR.x = state.dragR.y = 0;
+      state.mouseBtns = 0;
+      $('slLt').value = 0;
+      $('slRt').value = 0;
+    });
+
+    // Virtual stick drag helper
+    function bindStick(padEl, knobEl, target) {
+      const updatePos = (clientX, clientY) => {
+        const r = padEl.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const maxR = r.width / 2 - 28;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) { dx = dx / dist * maxR; dy = dy / dist * maxR; }
+        target.x = Math.round((dx / maxR) * 32767);
+        target.y = Math.round((-dy / maxR) * 32767); // up = +32767
+        knobEl.style.left = (50 + (dx / (r.width / 2)) * 50) + '%';
+        knobEl.style.top = (50 + (dy / (r.height / 2)) * 50) + '%';
+      };
+      const reset = () => {
+        target.active = false; target.x = 0; target.y = 0;
+        knobEl.style.left = '50%'; knobEl.style.top = '50%';
+      };
+      padEl.addEventListener('pointerdown', e => {
+        padEl.setPointerCapture(e.pointerId);
+        target.active = true;
+        updatePos(e.clientX, e.clientY);
+      });
+      padEl.addEventListener('pointermove', e => { if (target.active) updatePos(e.clientX, e.clientY); });
+      padEl.addEventListener('pointerup', reset);
+      padEl.addEventListener('pointercancel', reset);
+    }
+    bindStick($('leftPad'), $('leftKnob'), state.dragL);
+    bindStick($('rightPad'), $('rightKnob'), state.dragR);
+
+    // Virtual buttons (hold to press)
+    document.querySelectorAll('.pad-btn').forEach(btn => {
+      const bit = 1 << parseInt(btn.dataset.bit, 10);
+      const down = () => { state.mouseBtns |= bit; btn.classList.add('pressed'); };
+      const up = () => { state.mouseBtns &= ~bit; btn.classList.remove('pressed'); };
+      btn.addEventListener('pointerdown', e => { btn.setPointerCapture(e.pointerId); down(); });
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+    });
+
+    // Keyboard controls
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      if (k === ' ') {
+        e.preventDefault();
+        $('btnEstop').click();
+        return;
+      }
+      if (['w','a','s','d','q','e','x'].includes(k)) {
+        state.keys.add(k);
+        if (k === 'x') $('btnX').classList.add('pressed');
+      }
+    });
+    window.addEventListener('keyup', e => {
+      const k = e.key.toLowerCase();
+      state.keys.delete(k);
+      if (k === 'x') $('btnX').classList.remove('pressed');
+    });
+    window.addEventListener('blur', () => { state.keys.clear(); state.mouseBtns = 0; });
+
+    function readHardwareGamepad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const gp = pads && Array.from(pads).find(p => p && p.connected);
+      if (!gp) {
+        $('hwPadBadge').textContent = '物理手柄：未检测到';
+        return null;
+      }
+      $('hwPadBadge').textContent = '物理手柄：已接入 (' + gp.id.slice(0, 18) + ')';
+      const dz = v => Math.abs(v) < 0.08 ? 0 : Math.round(v * 32767);
+      let btns = 0;
+      // Standard W3C Gamepad mapping -> Xbox 16-bit bitmask
+      if (gp.buttons[12]?.pressed) btns |= (1 << 0);  // Up
+      if (gp.buttons[13]?.pressed) btns |= (1 << 1);  // Down
+      if (gp.buttons[14]?.pressed) btns |= (1 << 2);  // Left
+      if (gp.buttons[15]?.pressed) btns |= (1 << 3);  // Right
+      if (gp.buttons[9]?.pressed)  btns |= (1 << 4);  // Start
+      if (gp.buttons[8]?.pressed)  btns |= (1 << 5);  // Back
+      if (gp.buttons[10]?.pressed) btns |= (1 << 6);  // L3
+      if (gp.buttons[11]?.pressed) btns |= (1 << 7);  // R3
+      if (gp.buttons[4]?.pressed)  btns |= (1 << 8);  // LB
+      if (gp.buttons[5]?.pressed)  btns |= (1 << 9);  // RB
+      if (gp.buttons[0]?.pressed)  btns |= (1 << 12); // A
+      if (gp.buttons[1]?.pressed)  btns |= (1 << 13); // B
+      if (gp.buttons[2]?.pressed)  btns |= (1 << 14); // X
+      if (gp.buttons[3]?.pressed)  btns |= (1 << 15); // Y
+      return {
+        lx: dz(gp.axes[0] || 0),
+        ly: dz(-(gp.axes[1] || 0)),
+        rx: dz(gp.axes[2] || 0),
+        ry: dz(-(gp.axes[3] || 0)),
+        lt: Math.round((gp.buttons[6]?.value || 0) * 255),
+        rt: Math.round((gp.buttons[7]?.value || 0) * 255),
+        buttons: btns
+      };
+    }
+
+    function computeOutputs() {
+      if (!state.ctrlEnabled) {
+        return { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, buttons: 0, valid: $('chkValid').checked };
+      }
+
+      const scale = parseInt($('scale').value, 10) / 100;
+      const amp = Math.round(32767 * scale);
+      let lx = state.dragL.x;
+      let ly = state.dragL.y;
+      let rx = state.dragR.x;
+      let ry = state.dragR.y;
+      let lt = parseInt($('slLt').value, 10);
+      let rt = parseInt($('slRt').value, 10);
+      let buttons = state.mouseBtns;
+
+      if (state.keys.has('w')) ly = amp;
+      if (state.keys.has('s')) ly = -amp;
+      if (state.keys.has('a')) lx = -amp;
+      if (state.keys.has('d')) lx = amp;
+      if (state.keys.has('q')) rx = -amp;
+      if (state.keys.has('e')) rx = amp;
+      if (state.keys.has('x')) buttons |= 0x4000;
+
+      const hw = readHardwareGamepad();
+      if (hw && !state.dragL.active && !state.dragR.active && state.keys.size === 0 && state.mouseBtns === 0) {
+        lx = hw.lx; ly = hw.ly; rx = hw.rx; ry = hw.ry;
+        lt = Math.max(lt, hw.lt); rt = Math.max(rt, hw.rt);
+        buttons |= hw.buttons;
+      }
+
+      return { lx, ly, rx, ry, lt, rt, buttons, valid: $('chkValid').checked };
+    }
+
+    function updateUI(f, frame) {
+      $('leftReadout').textContent = `LX:${f.lx} LY:${f.ly}`;
+      $('rightReadout').textContent = `RX:${f.rx} RY:${f.ry}`;
+      $('btnReadout').textContent = '0x' + f.buttons.toString(16).toUpperCase().padStart(4, '0');
+      $('ltVal').textContent = f.lt;
+      $('rtVal').textContent = f.rt;
+      if (!state.dragL.active) {
+        $('leftKnob').style.left = (50 + (f.lx / 32767) * 36) + '%';
+        $('leftKnob').style.top  = (50 - (f.ly / 32767) * 36) + '%';
+      }
+      if (!state.dragR.active) {
+        $('rightKnob').style.left = (50 + (f.rx / 32767) * 36) + '%';
+        $('rightKnob').style.top  = (50 - (f.ry / 32767) * 36) + '%';
+      }
+      $('hexView').textContent = Array.from(frame).map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+    }
+
+    // Idle UI preview even before serial connected
+    setInterval(() => {
+      if (!port) {
+        const f = computeOutputs();
+        updateUI(f, buildFrame(f.lx, f.ly, f.rx, f.ry, f.lt, f.rt, f.buttons, f.valid));
+      }
+    }, 50);
+  </script>
+</body>
+</html>

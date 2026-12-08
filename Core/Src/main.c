@@ -18,7 +18,8 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "cmsis_os.h"
+#include "FreeRTOS.h"
+#include "cmsis_os2.h"
 #include "dma.h"
 #include "fdcan.h"
 #include "spi.h"
@@ -101,6 +102,7 @@ int main(void)
   MX_FDCAN1_Init();
   MX_UART7_Init();
   MX_SPI6_Init();
+  MX_FDCAN2_Init();
   /* USER CODE BEGIN 2 */
   /* 设备注册 + 传感器初始化（内部用 HAL_Delay，必须在启动调度器之前） */
   if (!App_Init_Devices()) {

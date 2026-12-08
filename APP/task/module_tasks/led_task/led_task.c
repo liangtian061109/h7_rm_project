@@ -6,6 +6,13 @@
 
 TaskHandle_t g_led_task_handle = NULL;
 
+static void Led_SendAtomicTask(uint8_t r, uint8_t g, uint8_t b) {
+  /* 挂起任务切换约 100us（不关硬件中断），防止低优先级轮询喂 SPI6 8字节浅 FIFO 时被高优先级任务抢占断流导致灯珠跳杂色 */
+  vTaskSuspendAll();
+  WS2812_SendColor(r, g, b);
+  (void)xTaskResumeAll();
+}
+
 void Led_Task(void *argument) {
   (void)argument;
 
@@ -27,23 +34,23 @@ void Led_Task(void *argument) {
     if (!imu.zero_ready) {
       /* 1. 陀螺仪未标定完：黄灯闪烁 */
       if (blink != 0) {
-        WS2812_SendColor(30, 20, 0);
+        Led_SendAtomicTask(30, 20, 0);
       } else {
-        WS2812_SendColor(0, 0, 0);
+        Led_SendAtomicTask(0, 0, 0);
       }
     } else if (!motor.all_online) {
       /* 2. 有电机掉线或故障：红灯闪烁 */
       if (blink != 0) {
-        WS2812_SendColor(40, 0, 0);
+        Led_SendAtomicTask(40, 0, 0);
       } else {
-        WS2812_SendColor(0, 0, 0);
+        Led_SendAtomicTask(0, 0, 0);
       }
     } else if (!pad.online) {
       /* 3. 手柄未连接：蓝灯常亮 */
-      WS2812_SendColor(0, 0, 30);
+      Led_SendAtomicTask(0, 0, 30);
     } else {
       /* 4. 全部正常：绿灯常亮 */
-      WS2812_SendColor(0, 30, 0);
+      Led_SendAtomicTask(0, 30, 0);
     }
   }
 }

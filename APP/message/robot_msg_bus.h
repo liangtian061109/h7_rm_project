@@ -42,11 +42,24 @@ typedef struct {
   bool all_online;
 } Bus_Motor_State;
 
+/* 【唯一写者】：power_meter */
+typedef struct {  
+  float voltage;  /* 电压 (V) */
+  float current;  /* 电流 (A) */
+  float power;    /* 功率 (W) */
+  float energy;   /* 电能 (Wh) */
+  uint16_t status; /* 状态位 */
+  bool data_valid; /* 0.0~1.0，表示总线数据的有效性，1.0 表示全部数据都有效 */
+    bool online;        /* 总线在线标志，false 表示总线掉线 */
+
+} Bus_Power_Meter_State;
+
 typedef struct {
   Bus_IMU_State imu_state;
   Bus_Chassis_Cmd chassis_cmd;
   Bus_Gamepad_Data gamepad_data;
   Bus_Motor_State motor_state;
+  Bus_Power_Meter_State power_meter_state;
 } Bus_Robot_Bus;
 
 extern Bus_Robot_Bus g_robot_bus;

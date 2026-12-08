@@ -14,6 +14,8 @@ extern float g_gamepad_control_max_vy_mm_s;
 extern float g_gamepad_control_max_wz_rad_s;
 extern float g_gamepad_control_expo;
 
+
+
 void Gamepad_Control_Task(void *argument);
 
 #endif /* GAMEPAD_CONTROL_H */

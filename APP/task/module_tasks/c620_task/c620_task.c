@@ -14,12 +14,14 @@
 #define C620_RAW_PER_AMP ((float)C620_CURRENT_MAX / C620_CURRENT_MAX_A)
 
 /* 可在调试器中实时修改的调参变量 */
-float g_c620_speed_limit_a = 1.25f;
-float g_c620_speed_kp = 120.0f;
+float g_c620_speed_limit_a = 2.4f;
+float g_c620_speed_kp = 80.0f;
 float g_c620_speed_ki = 30.0f;
 float g_c620_speed_kd = 0.0f;
-float g_c620_speed_kf = 3.0f;
-float g_c620_speed_kc = 250.0f;
+float g_c620_speed_kf = 4.5f;
+/* 逐轮库伦静摩擦前馈：辊子换料后四轮起转电流差异大，必须分开标。
+ * 下标与 CAN ID 一致：[0]=ID1/左前  [1]=ID2/右前  [2]=ID3/左后  [3]=ID4/右后 */
+float g_c620_speed_kc[APP_C620_MOTOR_NUM] = {420.0f, 540.0f, 500.0f, 320.0f};
 float g_c620_speed_integral_ratio = 0.6f;
 
 float g_c620_ramp_inc = 1.5f;
@@ -63,7 +65,7 @@ static void C620_SpeedLoop(void) {
     speed_pid[i].ki = g_c620_speed_ki;
     speed_pid[i].kd = g_c620_speed_kd;
     speed_pid[i].kf = g_c620_speed_kf;
-    speed_pid[i].kc = g_c620_speed_kc;
+    speed_pid[i].kc = g_c620_speed_kc[i];
     speed_pid[i].out_max = out_max;
     speed_pid[i].integral_max = integral_max;
 
@@ -138,6 +140,20 @@ static void C620_Publish(void) {
   state.wz_real_rad_s = real_vel.wz_rad_s;
 
   BUS_Publish(g_robot_bus.motor_state, &state);
+
+  const Power_Meter_Instance *pm = App_Get_Power_Meter();
+  if (pm != NULL) {
+    const Bus_Power_Meter_State pm_state = {
+        .voltage = pm->measure.voltage,
+        .current = pm->measure.current,
+        .power = pm->measure.power,
+        .energy = pm->measure.energy,
+        .status = pm->measure.status,
+        .data_valid = POWER_DataValid(pm),
+        .online = POWER_IsOnline(pm),
+    };
+    BUS_Publish(g_robot_bus.power_meter_state, &pm_state);
+}
 }
 
 void C620_Task(void *argument) {

@@ -10,6 +10,7 @@ volatile App_Status_t g_app_status = APP_NOT_INITIALIZED;
 
 BMI088_Instance *g_bmi088 = NULL;
 C620_Instance *g_c620[APP_C620_MOTOR_NUM] = {NULL};
+Power_Meter_Instance *g_power_meter = NULL;
 
 static const BMI088_Init_Config_s bmi088_config = {
     .handle = &hspi2,
@@ -71,6 +72,14 @@ static bool App_Init_Gamepad_UART(void) {
 
   return UART_Rx_Start(g_gamepad_uart);
 }
+static bool App_Init_Power_Meter(void) {
+  g_power_meter = POWER_Init(&hfdcan2);
+  if (g_power_meter == NULL) {
+    return false;
+  }
+
+  return CAN_Init(&hfdcan2) == HAL_OK;
+}
 
 bool App_Init_Devices(void) {
   if (g_app_status != APP_NOT_INITIALIZED) {
@@ -108,6 +117,14 @@ bool App_Init_Devices(void) {
   (void)App_Init_Gamepad_UART;
 #endif
 
+ if(!App_Init_Power_Meter())
+ {
+  g_app_status = APP_POWER_METER_INIT_FAILED;
+  return false;
+ }
+
+
+
   g_app_status = APP_DEVICES_READY;
   return true;
 }
@@ -123,3 +140,5 @@ C620_Instance *App_Get_C620(uint8_t index) {
 }
 
 UART_Instance *App_Get_Gamepad_Uart(void) { return g_gamepad_uart; }
+
+Power_Meter_Instance *App_Get_Power_Meter(void){return g_power_meter;}

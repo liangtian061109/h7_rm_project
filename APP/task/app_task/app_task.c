@@ -28,7 +28,7 @@ static const Task_Config_s task_table[] = {
 #if APP_PAD_ENABLE
     {Gamepad_Task, "gamepad", 384, 45, &g_gamepad_task_handle},
 #endif
-#if (APP_PAD_ENABLE && APP_GAMEPAD_CONTROL_ENABLE)
+#if APP_PAD_ENABLE
     {Gamepad_Control_Task, "gamepad_ctl", 256, 48,
      &g_gamepad_control_task_handle},
 #endif
