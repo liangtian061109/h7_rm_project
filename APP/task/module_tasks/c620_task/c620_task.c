@@ -8,17 +8,28 @@
 #include "pid.h"
 #include "robot_msg_bus.h"
 #include "slope.h"
+#include "power_limit.h"
 
 #define C620_TASK_PERIOD_MS 1
 #define C620_CTRL_DT 0.001f
 #define C620_RAW_PER_AMP ((float)C620_CURRENT_MAX / C620_CURRENT_MAX_A)
 
 /* 可在调试器中实时修改的调参变量 */
-float g_c620_speed_limit_a = 2.4f;
+float g_c620_speed_limit_a = 8.0f;
 float g_c620_speed_kp = 80.0f;
 float g_c620_speed_ki = 30.0f;
 float g_c620_speed_kd = 0.0f;
 float g_c620_speed_kf = 4.5f;
+/* 动态功率模型参数（已用彩屏功率计实测稳态拟合，底盘 120 W 留 5 W 安全裕量） */
+float g_power_k0 = 0.28f;
+float g_power_k1 = 0.030f;
+float g_power_k2 = 0.25f;
+float g_power_static_w = 5.6f; /* 功率计实测静置待机功耗 */
+float g_power_limit_w = 115.0f; /* 目标总功率上限 (W) */
+
+/* 调试观测：预测总功率 & 缩放系数 */
+float g_power_pred_w = 0.0f;
+float g_power_scale = 1.0f;
 /* 逐轮库伦静摩擦前馈：辊子换料后四轮起转电流差异大，必须分开标。
  * 下标与 CAN ID 一致：[0]=ID1/左前  [1]=ID2/右前  [2]=ID3/左后  [3]=ID4/右后 */
 float g_c620_speed_kc[APP_C620_MOTOR_NUM] = {420.0f, 540.0f, 500.0f, 320.0f};
@@ -55,6 +66,9 @@ static void C620_SpeedLoop(void) {
   const float out_max = g_c620_speed_limit_a * C620_RAW_PER_AMP;
   const float integral_max = out_max * g_c620_speed_integral_ratio;
 
+  float raw_out[APP_C620_MOTOR_NUM] = {0};
+  float wheel_rpm[APP_C620_MOTOR_NUM] = {0};
+
   for (uint8_t i = 0; i < APP_C620_MOTOR_NUM; i++) {
     C620_Instance *motor = App_Get_C620(i);
     if (motor == NULL) {
@@ -75,7 +89,8 @@ static void C620_SpeedLoop(void) {
     if (!C620_IsOnline(motor) || C620_HasFault(motor)) {
       Pid_Reset(&speed_pid[i]);
       Slope_Reset(&s_slope[i], 0.0f);
-      C620_SetCurrent(motor, 0);
+      raw_out[i] = 0.0f;
+      wheel_rpm[i] = 0.0f;
       g_c620_pid_err[i] = 0.0f;
       g_c620_pid_out[i] = 0.0f;
       g_c620_pid_integral[i] = 0.0f;
@@ -90,10 +105,10 @@ static void C620_SpeedLoop(void) {
     const float out = Pid_Control(&speed_pid[i], ramped,
                                   motor->measure.speed_rpm_out, C620_CTRL_DT);
 
-    C620_SetCurrent(motor, (int16_t)out);
+    raw_out[i] = out;
+    wheel_rpm[i] = motor->measure.speed_rpm_out;
 
     g_c620_pid_err[i] = speed_pid[i].err;
-    g_c620_pid_out[i] = out;
     g_c620_pid_integral[i] = speed_pid[i].integral;
     g_c620_target_ramped[i] = ramped;
     g_c620_blocked[i] = speed_pid[i].blocked;
@@ -106,6 +121,25 @@ static void C620_SpeedLoop(void) {
       }
     } else {
       s_block_retry_ms[i] = 0;
+    }
+  }
+
+  /* 统一等比缩放四轮输出，保证限功率时不破坏四轮比例 */
+  const Power_Limit_s power = {
+      .K0 = g_power_k0,
+      .K1 = g_power_k1,
+      .K2 = g_power_k2,
+      .p_static = g_power_static_w,
+      .p_limit = g_power_limit_w,
+  };
+  g_power_scale =
+      Power_Limit_Apply(&power, raw_out, wheel_rpm, &g_power_pred_w);
+
+  for (uint8_t i = 0; i < APP_C620_MOTOR_NUM; i++) {
+    C620_Instance *motor = App_Get_C620(i);
+    if (motor != NULL) {
+      C620_SetCurrent(motor, (int16_t)raw_out[i]);
+      g_c620_pid_out[i] = raw_out[i];
     }
   }
 }
@@ -121,7 +155,7 @@ static void C620_Publish(void) {
     }
 
     real_wheel.rpm[i] =
-        motor->measure.speed_rpm_out; /* 收集第 i 个轮子的实测转速 */
+    motor->measure.speed_rpm_out; /* 收集第 i 个轮子的实测转速 */
 
     g_c620_angle_deg[i] = motor->measure.angle_deg;
     g_c620_speed_rpm[i] = motor->measure.speed_rpm_out;

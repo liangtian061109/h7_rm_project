@@ -10,7 +10,7 @@
 本工程采用三层解耦架构 + **静态强类型黑板总线（`robot_msg_bus.h`）**，不搞动态链表/字符串匹配的消息中心：
 
 1. **`BSP/`（板级支持层）**：封装 STM32H7 外设硬件细节（FDCAN 过滤器与收发、SPI DMA 互斥与片选、UART DMA + IDLE + 环形 FIFO）。
-2. **`modules/`（纯算法与单设备协议层）**：只做数学解算或单器件协议解析（如 `chassis`、`PID`、`slope`、`C620`、`BMI088`、`attitude`、`Gamepad`、`ws2812`），**不创建 FreeRTOS 任务，不直接跨模块耦合**。
+2. **`modules/`（纯算法与单设备协议层）**：只做数学解算或单器件协议解析（如 `chassis`、`PID`、`slope`、`C620`、`power_meter`、`power__limit`、`BMI088`、`attitude`、`Gamepad`、`ws2812`），**不创建 FreeRTOS 任务，不直接跨模块耦合**。
 3. **`APP/`（应用与任务层）**：
    * **`APP/message/robot_msg_bus.h`（整车唯一数据交换黑板）**：
      * **铁律**：任务与任务之间**绝不互相 `#include`**，所有跨任务状态与指令统一通过 `g_robot_bus` 用 `BUS_Publish` / `BUS_SUBSCRIBE`（关中断整包原子拷贝）交换。
@@ -23,12 +23,13 @@
 | 功能模块 | 外设接口 | 引脚 | 当前状态 |
 | :--- | :--- | :--- | :--- |
 | 板载 IMU（BMI088） | `SPI2` + EXTI | `PB13/PC1/PC2_C`，CS:`PC0/PC3_C`，INT:`PE10/PE12` | 已完成 |
-| 底盘 4×M3508（C620） | `FDCAN1` | `PD0 (RX)` / `PD1 (TX)` | 已完成 |
-| 手柄接收链路 | `UART7` (DMA+IDLE) | `PE7 (RX)` / `PE8 (TX)` | 已完成 |
+| 底盘 4×M3508（C620） | `FDCAN1` (1 Mbps) | `PD0 (RX)` / `PD1 (TX)` | 已完成 |
+| PIP 彩屏功率计 (`0x300/0x301`) | `FDCAN2` (500 kbps, Offset=512) | `PB5 (RX)` / `PB6 (TX)` | 已完成 |
+| 手柄接收链路 (36B CRC16) | `UART7` (115200 8N1, DMA+IDLE) | `PE7 (RX)` / `PE8 (TX)` | 已完成 |
 | 板载 WS2812 状态彩灯 | `SPI6` (只发 7.5Mbps) | `PA7 (SPI6_MOSI)` | 已完成 |
 | 板载无源蜂鸣器 (4kHz) | `TIM12_CH2` | `PB15` | 待接入 |
 | IMU 恒温加热电阻 | `TIM3_CH4` | `PB1` | 可选 |
-| 第二路 CAN（云台/发射） | `FDCAN2` / `FDCAN3` | `PB5/PB6` 或 `PD12/PD13` | 待接入 |
+| 第三路 CAN（云台/发射） | `FDCAN3` | `PD12 (RX)` / `PD13 (TX)` | 待接入 |
 | 舵机 PWM（弹舱盖等） | `TIM1` / `TIM2` | `PA0 / PA2 / PE9 / PE13`（需开 `PC15` 5V 供电） | 待接入 |
 
 ---
@@ -37,9 +38,11 @@
 
 - [x] **底层驱动**：`bsp_can`、`bsp_spi`（`RAM_D1 .dma_buffer`）、`bsp_uart`（环形 FIFO + 溢出自愈）
 - [x] **姿态解算**：BMI088 1.6 kHz 中断采样 + VQF 姿态融合 + DWT 微秒级 `dt` + 上电静止零位标定（`zero_ready`）+ 连续多圈偏航角 `yaw_total_deg`
-- [x] **底盘基础闭环**：麦轮逆运动学 `Chassis_Solve` + 正运动学 `Chassis_Forward`（实测车速反馈）+ 1 kHz C620 速度闭环（已落地实测标定：`kp=80, ki=30, kf=4.5, kc={420, 540, 500, 320}`、加减速斜坡 `slope`、堵转检测自动重试）
-- [x] **底盘陀螺仪闭环（阶段 1.3）**：`gamepad_control.c` 订阅 `imu_state`，已实现上电校准门禁、直线航向锁定（`Yaw_Kp=0.18, Yaw_Kd=0`，+30° 阶跃 0.4s 定稳）、X 键上升沿切换小陀螺与无头平移坐标变换
-- [x] **遥控与消息黑板**：36 字节 CRC16 手柄协议解析 + 50ms 失联保护 + `robot_msg_bus` 整车黑板总线
+- [x] **底盘基础闭环**：麦轮逆运动学 `Chassis_Solve` + 正运动学 `Chassis_Forward`（实测车速反馈）+ 1 kHz C620 速度闭环（改悬挂后实测标定：`kp=80, ki=30, kf=4.5, kc={420, 540, 500, 320}`、加减速斜坡 `slope`、堵转检测自动重试）
+- [x] **底盘陀螺仪闭环（阶段 1.3）**：`gamepad_control.c` 订阅 `imu_state`，已实现上电校准门禁、在线总开关 `g_gamepad_control_enable`、直线航向锁定（`Yaw_Kp=0.18, Yaw_Kd=0`，+30° 阶跃 0.4s 定稳）、X 键上升沿切换小陀螺与无头平移坐标变换
+- [x] **PIP 彩屏功率计接入（`FDCAN2`）**：`modules/power_meter/` 小端解析 `0x300`（电压/电流/状态）与 `0x301`（功率/电能），已上板实测接通（`voltage≈25.76V`、静态 `power≈5.69W`），发布至 `g_robot_bus.power_meter_state`
+- [x] **底盘动态功率限制模型（阶段 2）**：`modules/power__limit/` 二次方程四轮等比缩放功率限制，实车联测拟合 120 W 底盘功率模型（`limit_a=8.0A, k0=0.28, k1=0.030, k2=0.25, p_static=5.6W, p_limit=115.0W`），已接入 `c620_task.c` 替换原固定 `2.4A` 限流
+- [x] **遥控链路 & 网页模拟手柄上位机**：36 字节 CRC16 协议解析 + 50 ms 失联保护 + `tools/gamepad_sim.html`（Chrome/Edge Web Serial `115200 8N1`，已同步写入 `rm_project.ioc`；支持 Web Worker 后台 50 Hz 保活、控制开关、键盘 `WASD/QE/X`、虚拟双摇杆与物理手柄直通）
 - [x] **WS2812 状态指示灯 (`led_task`)**：
   * 黄灯闪烁：IMU 上电静止零位标定中（勿动车）
   * 红灯闪烁：底盘有电机掉线或硬件故障码
@@ -50,7 +53,7 @@
 
 ## 三、 下一步开发顺序与详细实现指南
 
-### 阶段 1.2（代码已完成，上楼实测手册） —— 指示灯验收 & 摩擦前馈标定步骤
+### 阶段 1.2（已完成） —— 指示灯验收 & 摩擦前馈闭环标定手册
 
 #### A. WS2812 状态灯上电验收
 1. 板子平放不动上电：前 2.5~3 秒应**黄灯闪烁**（陀螺仪零位标定中，勿碰车）；
@@ -59,64 +62,40 @@
    * 若 4 个电机全部在线、手柄未开 $\rightarrow$ **蓝灯常亮**；
    * 手柄连上且在线 $\rightarrow$ **绿灯常亮**。
 
-#### B. 摩擦阻力前馈（`kc` & `kf`）落地实测标定步骤
+#### B. 摩擦阻力前馈（`kc` & `kf`）落地闭环两速标定法（换轮/换地面/改悬挂后复用）
 > **前提准备**：
-> 1. **必须将车放在真实比赛地面上测**（架空测无地面正压力，摩擦力不准），车前留出 1 米空地；
-> 2. 临时将 `APP/init/app_init.h` 中的 `#define APP_GAMEPAD_CONTROL_ENABLE` 改为 `0` 编译烧录（防止手柄控制任务每 10ms 把 `chassis_cmd` 刷回 0）；
-> 3. 在调试器 Watch 窗口添加以下变量：
->    * `g_c620_speed_kp`、`g_c620_speed_ki`、`g_c620_speed_kf`、`g_c620_speed_kc[0..3]`（逐轮数组）
->    * `g_robot_bus.chassis_cmd.vx_mm_s`（发测试车速）
->    * `g_robot_bus.motor_state.vx_real_mm_s`（看正解算实测车速）
->    * `g_c620_speed_rpm`（看 4 个轮子各自转速）
->    * `g_c620_pid_integral`（看 4 个轮子积分项）
+> 1. **必须将车放在真实地面上测**，车前留出 1 米空地；
+> 2. 在调试器中将 `g_gamepad_control_enable` 设为 **`0`**（无需重编固件，停用手柄覆写 `chassis_cmd`）；
+> 3. 观察变量：`g_c620_speed_kp`、`g_c620_speed_ki`、`g_c620_speed_kf`、`g_c620_speed_kc[0..3]`、`g_c620_pid_integral[0..3]`、`g_c620_pid_out[0..3]`、`g_robot_bus.chassis_cmd.vx_mm_s`、`g_robot_bus.motor_state.vx_real_mm_s`。
 
-1. **第一步：逐轮测起步静摩擦 `g_c620_speed_kc[4]`**
-   * `kc` 是逐轮数组，下标 = CAN ID：`[0]` 左前、`[1]` 右前、`[2]` 左后、`[3]` 右后（同 `g_c620_speed_rpm[]`）；
-   * 把 `g_c620_speed_kp = 0`、`g_c620_speed_ki = 0`、`g_c620_speed_kf = 0`，四个 `g_c620_speed_kc[0..3]` 全填 `0`；
-   * 令 `g_robot_bus.chassis_cmd.vx_mm_s = 100.0f`（对应轮速约 26 rpm > 5 rpm 过渡区，确保吃满 `+kc`）；
-   * **一次只测一个轮子**：只加 `g_c620_speed_kc[i]`，其余三个保持 `0`。这样只有第 i 个轮子有前馈电流，四轮不会互相顶牛，车只会被单个轮子带得轻微偏转，不会窜出去；
-   * 把 `kc[i]` 从 `300` 开始每次 `+20` 往上加，看 `g_c620_speed_rpm[i]` 刚离开 0（车轮开始蠕动）的临界值；记下后立刻把 `vx_mm_s` 改回 `0`，换下一个轮子；
-   * 四个临界值都测完后，**各乘 `0.8`** 填回对应下标（例：实测 `650 → 填 520`）。乘 0.8 是为了让轮子起步时留给 `kp` 一点点误差空间，不乘的话松手瞬间会窜一下；
-   * 为什么必须逐轮：辊子换料后四轮的起步电流能差 2 倍以上，共用一个值必然"松的过补偿、紧的转不动"。
-
-2. **第二步：测粘滞阻尼前馈 `g_c620_speed_kf`**
-   * 保持 `kp = 0`、`ki = 0`，填好刚测出的四个 `kc[i]`（此时四轮都有前馈，车会一起走）；
-   * 令 `g_robot_bus.chassis_cmd.vx_mm_s = 600.0f`（测试完及时改回 `0` 停车）；
-   * 微调 `g_c620_speed_kf`（当前 `9.0f`），使实测车速 `g_robot_bus.motor_state.vx_real_mm_s` 光靠前馈就能稳定跑到目标的 **85% ~ 90%（约 `510 ~ 540 mm/s`）**。`kf` 主要来自减速箱/轴承的粘滞阻尼，换辊子材质影响不大，一般只需复核一次。
-
-3. **第三步：恢复闭环检验成果**
-   * 先把 `vx_mm_s` 改回 `0`，再将 `g_c620_speed_kp` 改回 `120.0f`、`g_c620_speed_ki` 改回 `30.0f`；
-   * 把测试好的 `kc` 和 `kf` 数值写回 `c620_task.c` 源码固定下来，并将 `APP_GAMEPAD_CONTROL_ENABLE` 改回 `1`；
-   * 用手柄慢推/快推测试：观察 `g_c620_pid_integral[0..3]`，调准后积分项全程只会在 **`0` 附近小范围（±60 内）浮动**，轻推摇杆零死区起步、松手干脆刹停。
+1. **保持闭环运行**：`kp = 80.0f`、`ki = 30.0f`（不关 PI，避免单轮硬推与突破静摩擦后猛冲）。
+2. **跑一慢一快两档**：
+   * 慢速：给 `vx_mm_s = 100.0f` 走 ~1.5 秒，记录稳态 `g_c620_pid_integral[0..3]`，立刻归 `0` 停车；
+   * 中速：给 `vx_mm_s = 500.0f` 走 ~1.0 秒，记录稳态 `g_c620_pid_integral[0..3]`，立刻归 `0` 停车。
+3. **两条口诀收口**：
+   * **定 `kf`**：比较慢速与中速的四轮积分均值——若整体无漂移则 `kf` 已准；若中速均值明显偏大则加 `kf`（$\Delta k_f \approx \Delta \bar{I} / 63.6$），偏小则减 `kf`；
+   * **定逐轮 `kc[i]`**：遵循“**正加负减，留 `+20` 正余量防窜车**”，使四轮稳态积分落回 `0 ~ +60` 区间。
+4. 调完将 `g_gamepad_control_enable` 恢复为 `1`，并把新值写回 `c620_task.c`。
 
 ---
 
-### 当前下一步：阶段 1.3 —— 底盘陀螺仪闭环（直线锁航向 + 陀螺仪小陀螺 + 模式切换）
+### 阶段 1.3（已完成） —— 底盘陀螺仪闭环（直线锁航向 + 陀螺仪小陀螺 + X 键切换）
 
-在 `gamepad_control.c` 中订阅 `g_robot_bus.imu_state`（零新硬件）：
-1. **上电校准门禁**：`!imu.zero_ready` 时强制调用 `Gamepad_Control_Stop()` 不发车速。
-2. **底盘模式状态机**：检测手柄 `pad.buttons` 按键上升沿（`pressed = pad.buttons & (~s_last_buttons)`），切换：
-   * `CHASSIS_MODE_NORMAL`（普通模式 + 陀螺仪航向锁定）
-   * `CHASSIS_MODE_SPIN`（小陀螺模式 + 变速旋转）
-3. **直线航向锁定（防麦轮跑偏）**：
-   * 右摇杆有输入（`|rx| > 死区`）时：正常给 `cmd.wz_rad_s`，同时实时令 `s_target_yaw_deg = imu.yaw_total_deg`；
-   * 右摇杆回中时：用角度 `Pid_Instance` 计算 `s_target_yaw_deg - imu.yaw_total_deg` 输出给 `cmd.wz_rad_s`，走直线被撞也能自动修回原车头方向。
-4. **陀螺仪小陀螺（无头平移坐标变换）**：
-   * 记录进入受控时的初始车头角 `s_init_yaw_deg`，计算当前车头转角 $\theta = (\text{yaw\_total\_deg} - \text{init\_yaw\_deg}) \times \frac{\pi}{180}$；
-   * 将操作手视角速度 $(v_{x,\text{cmd}}, v_{y,\text{cmd}})$ 旋转到车体坐标系：
-     $$v_{x,\text{chassis}} = v_{x,\text{cmd}} \cos\theta + v_{y,\text{cmd}} \sin\theta$$
-     $$v_{y,\text{chassis}} = -v_{x,\text{cmd}} \sin\theta + v_{y,\text{cmd}} \cos\theta$$
-   * 同时给 `cmd.wz_rad_s` 赋固定或正弦变速角速度 $\omega_0 + A\sin(\omega t)$（防敌方自瞄预测）。
+已在 `gamepad_control.c` 中实现：
+1. **上电校准门禁**：`!imu.zero_ready || !pad.online` 时强制停机并复位模式与航向目标；
+2. **X 键上升沿模式切换**：按 Xbox `X`（`0x4000`）切换 `Chassis_Mode_Normal`（直线锁航向）与 `Chassis_Mode_Spin`（小陀螺），退出小陀螺时同步 `target_yaw_deg = imu.yaw_total_deg` 防倒转；
+3. **直线航向锁定**：右摇杆超过死区（`1500`）时主动转向并实时跟随 `target_yaw_deg`；回中后纯 P 闭环（`Yaw_Kp = 0.18f, Yaw_Kd = 0.0f`，死区 `0.5°`，+30° 阶跃 0.4 s 定稳）；
+4. **无头小陀螺坐标变换**：以进入瞬间车头角 `init_yaw_deg` 为操作手正前方，每 10 ms 按 $\theta = (\text{yaw\_total\_deg} - \text{init\_yaw\_deg}) \times \frac{\pi}{180}$ 将 $(v_{x,\text{cmd}}, v_{y,\text{cmd}})$ 旋转到车体系并叠加 `Yaw_wz_rad`。
 
 ---
 
-### 阶段 2 —— 底盘功率限制模型 + 坡道识别 + 板载蜂鸣器
+### 当前下一步：阶段 2 —— 底盘动态功率限制模型（已完成）+ 坡道识别 + 板载蜂鸣器
 
-1. **动态功率闭环（替换 `c620_task.c` 里的固定 `1.25A` 限流）**：
-   * 建立电机功率估算模型：$P_i = k_0 I_i \omega_i + k_1 \omega_i^2 + k_2 I_i^2 + P_{\text{static}}$；
-   * 当四轮总预测功率 $\sum P_i > P_{\text{limit}}$（如 45W / 60W）时，解二次方程求统一缩放系数 $s \in (0, 1]$ 等比缩放四轮输出，保证小陀螺平移限功率时不走歪弧线。
-2. **坡道倾角识别**：利用 `imu_state.pitch_deg` 识别爬坡（$>8^\circ$），按重心后移比例提高后两轮力矩/功率权重，减少前轮空转打滑。
-3. **板载蜂鸣器 (`PB15 / TIM12_CH2`)**：陀螺仪标定完成提示音、模式切换提示音、电机故障报警音。
+1. **动态功率闭环（已完成，已替换 `c620_task.c` 固定 `2.4 A` 限流）**：
+   * 在 `modules/power__limit/` 中实现四轮统一缩放模型：$P = k_0 \sum I_i \omega_i + k_1 \sum \omega_i^2 + k_2 \sum I_i^2 + P_{\text{static}}$，超限时解一元二次方程 $a s^2 + b s + c = 0$ 等比缩放四轮输出，保证高速前进小陀螺限功率时不走歪；
+   * 实车结合 `FDCAN2` 功率计同步采样拟合参数：`g_c620_speed_limit_a = 8.0f`、`k0 = 0.28f`、`k1 = 0.030f`、`k2 = 0.25f`、`p_static = 5.6f`、`p_limit = 115.0f`（120 W 上限留 5 W 裕量）。
+2. **坡道倾角识别（待做）**：利用 `imu_state.pitch_deg` 识别爬坡（$>8^\circ$），按重心后移比例提高后两轮力矩/功率权重，减少前轮空转打滑。
+3. **板载蜂鸣器 (`PB15 / TIM12_CH2`，待做)**：陀螺仪标定完成提示音、模式切换提示音、电机故障报警音。
 
 ---
 
