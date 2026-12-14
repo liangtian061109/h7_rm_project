@@ -1,16 +1,23 @@
 #include "app_init.h"
 
 #include "app_debug.h"
+#include "bsp_can.h"
 #include "fdcan.h"
+#include "gimbal_link.h"
 #include "main.h"
 #include "spi.h"
+#include "stm32h723xx.h"
+#include "stm32h7xx_hal_def.h"
 #include "usart.h"
+#include <stdbool.h>
+#include <sys/_types.h>
 
 volatile App_Status_t g_app_status = APP_NOT_INITIALIZED;
 
 BMI088_Instance *g_bmi088 = NULL;
 C620_Instance *g_c620[APP_C620_MOTOR_NUM] = {NULL};
 Power_Meter_Instance *g_power_meter = NULL;
+Gimbal_Link_Instance *g_gimbal_link = NULL;
 
 static const BMI088_Init_Config_s bmi088_config = {
     .handle = &hspi2,
@@ -81,6 +88,16 @@ static bool App_Init_Power_Meter(void) {
   return CAN_Init(&hfdcan2) == HAL_OK;
 }
 
+static bool App_Init_Gimbal_Link(void)
+{
+  g_gimbal_link = Gimbal_Link_Init(&hfdcan3);
+  if(g_gimbal_link == NULL)
+  {
+    return false;
+  }
+  return CAN_Init(&hfdcan3) == HAL_OK;
+}
+
 bool App_Init_Devices(void) {
   if (g_app_status != APP_NOT_INITIALIZED) {
     return (g_app_status == APP_DEVICES_READY) || (g_app_status == APP_READY);
@@ -122,6 +139,11 @@ bool App_Init_Devices(void) {
   g_app_status = APP_POWER_METER_INIT_FAILED;
   return false;
  }
+  if(!App_Init_Gimbal_Link())
+ {
+    g_app_status = APP_GIMBAL_LINK_INIT_FAILED;
+    return false;
+ }
 
 
 
@@ -142,3 +164,5 @@ C620_Instance *App_Get_C620(uint8_t index) {
 UART_Instance *App_Get_Gamepad_Uart(void) { return g_gamepad_uart; }
 
 Power_Meter_Instance *App_Get_Power_Meter(void){return g_power_meter;}
+
+Gimbal_Link_Instance *App_Get_Gimbal_Link(void){return g_gimbal_link;}

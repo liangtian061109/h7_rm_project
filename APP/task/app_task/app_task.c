@@ -10,6 +10,7 @@
 #include "c620_task.h"
 #include "gamepad_control.h"
 #include "gamepad_task.h"
+#include "gimbal_link_task.h"
 #include "led_task.h"
 
 typedef struct {
@@ -32,6 +33,7 @@ static const Task_Config_s task_table[] = {
     {Gamepad_Control_Task, "gamepad_ctl", 256, 48,
      &g_gamepad_control_task_handle},
 #endif
+    {Gimbal_Link_Task, "gimbal_link", 256, 49, &g_gimbal_link_task_handle},
     {Led_Task, "led", 128, 20, &g_led_task_handle},
 };
 
