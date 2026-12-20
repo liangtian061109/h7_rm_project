@@ -40,12 +40,13 @@ void Gimbal_Link_Task(void *argument) {
       Bus_Chassis_Cmd cmd = {0};
 
       if (gcmd.mode != 0) {
-        /* 把“枪口视角速度”旋到“底盘车体坐标系” */
+        /* 把“枪口视角速度”旋到“底盘车体坐标系”
+         * 约定：yaw_deg 为云台相对底盘偏角（左偏/逆时针为正） */
         float theta = gcmd.yaw_deg * DEG2RAD;
         float c = cosf(theta);
         float s = sinf(theta);
-        cmd.vx_mm_s = gcmd.vx_mm * c + gcmd.vy_mm * s;
-        cmd.vy_mm_s = -gcmd.vx_mm * s + gcmd.vy_mm * c;
+        cmd.vx_mm_s = gcmd.vx_mm * c - gcmd.vy_mm * s;
+        cmd.vy_mm_s = gcmd.vx_mm * s + gcmd.vy_mm * c;
 
         if (gcmd.mode == 1) {
           /* 模式 1：底盘跟随云台 */
