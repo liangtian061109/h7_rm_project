@@ -26,8 +26,9 @@ float Slope_Update(Slope_Instance *s, float target, float real) {
   }
 
   if (s->out < target) {
-    /* 往上升：走一步，不越过目标 */
-    s->out += s->inc;
+    /* 往正方向变化：out < 0 是向 0 减速/刹车用 dec，out >= 0 是正向加速用 inc */
+    const float step = (s->out < 0.0f) ? s->dec : s->inc;
+    s->out += step;
     if (s->out > target) {
       s->out = target;
     }
@@ -37,8 +38,9 @@ float Slope_Update(Slope_Instance *s, float target, float real) {
       s->out = real;
     }
   } else if (s->out > target) {
-    /* 往下降 */
-    s->out -= s->dec;
+    /* 往负方向变化：out > 0 是向 0 减速/刹车用 dec，out <= 0 是负向加速用 inc */
+    const float step = (s->out > 0.0f) ? s->dec : s->inc;
+    s->out -= step;
     if (s->out < target) {
       s->out = target;
     }

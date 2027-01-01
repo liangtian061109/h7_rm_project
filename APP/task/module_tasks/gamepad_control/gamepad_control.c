@@ -1,5 +1,7 @@
 #include "gamepad_control.h"
 #include "Gamepad.h"
+#include "app_init.h"
+#include "gimbal_link.h"
 #include "pid.h"
 #include "robot_msg_bus.h"
 
@@ -81,6 +83,14 @@ void Gamepad_Control_Task(void *argument) {
     Bus_IMU_State imu = {0};
     BUS_SUBSCRIBE(g_robot_bus.gamepad_data, &pad);
     BUS_SUBSCRIBE(g_robot_bus.imu_state, &imu);
+
+    /* ---- 门禁 0：云台双板链路在线时完全让权，绝不和 gimbal_link_task 抢写 chassis_cmd ---- */
+    if (Gimbal_Link_IsOnline(App_Get_Gimbal_Link())) {
+      yaw_inited = false;
+      yaw_mode = Chassis_Mode_Normal;
+      Pid_Reset(&yaw_pid);
+      continue;
+    }
 
     /* ---- 门禁 1：总开关，只在 1→0 那一帧发一次 Stop ---- */
     if (g_gamepad_control_enable == 0) {
