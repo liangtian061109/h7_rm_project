@@ -6,8 +6,8 @@
 #define CHASSIS_INV_SQRT2 0.70710678f /* 1/√2 */
 #define CHASSIS_SQRT2_DIV4 0.35355339f
 
-/* 实测值：轮径 85mm，轴距 346mm，轮距 346mm */
-float g_chassis_wheel_diameter_mm = 85.0f;
+/* 实测值：大胶轮直径 153mm（卡尺实测与 BMI088 1.80× 校核一致），轴距 346mm，轮距 346mm */
+float g_chassis_wheel_diameter_mm = 153.0f;
 float g_chassis_wheel_base_mm = 346.0f;
 float g_chassis_track_width_mm = 346.0f;
 

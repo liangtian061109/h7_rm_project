@@ -11,12 +11,14 @@
 
 TaskHandle_t g_gimbal_link_task_handle = NULL;
 
-volatile float g_follow_kp           = 0.24f; /* 底盘跟随 P 增益：(rad/s)/deg */
-volatile float g_follow_brake_acc    = 6.5f;  /* BMI088 陀螺仪制动距离预测减速度 (rad/s²)：提前按 ω²/(2a) 刹车，0=关闭 */
-volatile float g_follow_kd           = 0.22f; /* 低速微阻尼（配合制动距离预测，收尾不拖沓不回摆） */
-volatile float g_follow_deadband_deg = 1.8f;  /* 滞回启动死区 (°)，追到 0.5 倍 (0.9°) 且停稳立即退出，防收尾微抖 */
-volatile float g_follow_max_wz       = 4.5f;  /* 跟随最大角速度限幅 (rad/s) */
-volatile float g_link_spin_wz        = 3.0f;  /* 小陀螺角速度 (rad/s) */
+volatile float g_follow_kp                = 0.18f; /* 近距柔顺比例增益：(rad/s)/deg（1.1°处 0.20 rad/s ≈ 6 rpm，绝不卡死攒积分） */
+volatile float g_follow_brake_acc         = 4.8f;  /* 平方根平滑减速加速度 (rad/s²)：适配满弹大惯量，一步柔和刹停 */
+volatile float g_follow_kd                = 0.35f; /* 静止跟随时超速柔顺阻尼（仅当实测角速度超目标时压低，绝不反向猛刹） */
+volatile float g_follow_deadband_deg      = 2.2f;  /* 静止滞回启动死区 (°)：超 2.2° 唤醒，追进 1.1° 立刻关零停稳 */
+volatile float g_follow_move_deadband_deg = 0.3f;  /* 平移中连续航向死区 (°)：轮子已转动无静摩擦，从 0 连续纠偏不扭尾 */
+volatile float g_follow_move_kd           = 0.12f; /* 平移中航向角速度阻尼（抑制直行跑偏趋势） */
+volatile float g_follow_max_wz            = 4.8f;  /* 跟随最大角速度限幅 (rad/s，已按 153mm 真实轮径标定) */
+volatile float g_link_spin_wz             = 8.0f;  /* 小陀螺角速度 (rad/s，≈ 1.27 圈/秒，实测 115W 限功率原地极限) */
 
 void Gimbal_Link_Task(void *argument) {
   (void)argument;
@@ -55,38 +57,84 @@ void Gimbal_Link_Task(void *argument) {
         cmd.vy_mm_s = gcmd.vx_mm * s + gcmd.vy_mm * c;
 
         if (gcmd.mode == 1) {
-          /* 模式 1：底盘跟随云台（滞回死区 + BMI088 真实陀螺仪阻尼，抗打滑不甩尾） */
+          /* 模式 1：动静分离跟随
+           * - 平移中：4 轮已在转动无静摩擦，用 0.3° 起步的连续无阶跃航向保持 + 角速度阻尼，
+           *   杜绝直行攒到 2.2° 后突然猛扭车尾；
+           * - 静止时：滞回死区 (2.2°唤醒/1.1°关零) + 平方根单调减速，彻底消除静摩擦攒积分抽动。 */
           const float abs_yaw = fabsf(gcmd.yaw_deg);
           const float gyro_rad_s =
               imu.zero_ready ? (imu.yaw_rate_dps * DEG2RAD) : motor.wz_real_rad_s;
-          if (!follow_active) {
-            if (abs_yaw > g_follow_deadband_deg) {
-              follow_active = true;
+          const bool moving =
+              (fabsf(gcmd.vx_mm) > 30.0f) || (fabsf(gcmd.vy_mm) > 30.0f);
+
+          if (moving && g_follow_kp > 0.0f) {
+            follow_active = false; /* 切回静止时按静止滞回门限重新判定，防止残留 */
+            const float move_db =
+                (g_follow_move_deadband_deg > 0.0f) ? g_follow_move_deadband_deg : 0.0f;
+            float wz_ref = 0.0f;
+            if (abs_yaw > move_db) {
+              const float eff_yaw = abs_yaw - move_db;
+              const float eff_rad = eff_yaw * DEG2RAD;
+              float w_mag = g_follow_kp * eff_yaw;
+              if (g_follow_brake_acc > 0.5f) {
+                const float w_sqrt = sqrtf(2.0f * g_follow_brake_acc * eff_rad);
+                if (w_sqrt < w_mag) {
+                  w_mag = w_sqrt;
+                }
+              }
+              if (w_mag > g_follow_max_wz) {
+                w_mag = g_follow_max_wz;
+              }
+              const float sgn = (gcmd.yaw_deg >= 0.0f) ? 1.0f : -1.0f;
+              wz_ref = sgn * w_mag;
             }
+            float wz_cmd = wz_ref;
+            if (g_follow_move_kd > 0.0f) {
+              wz_cmd -= g_follow_move_kd * (gyro_rad_s - wz_ref);
+            }
+            if (wz_cmd > g_follow_max_wz) {
+              wz_cmd = g_follow_max_wz;
+            } else if (wz_cmd < -g_follow_max_wz) {
+              wz_cmd = -g_follow_max_wz;
+            }
+            cmd.wz_rad_s = wz_cmd;
           } else {
-            /* 进 0.5 倍死区（~0.9°）且车身真实角速度停稳立即关闭，避免微偏角反复敲击 ±kc 静摩擦导致收尾抖动 */
-            if (abs_yaw < g_follow_deadband_deg * 0.5f && fabsf(gyro_rad_s) < 0.35f) {
-              follow_active = false;
+            const float enter_db = (g_follow_deadband_deg > 0.6f) ? g_follow_deadband_deg : 0.6f;
+            const float exit_db  = enter_db * 0.5f;
+
+            if (!follow_active) {
+              if (abs_yaw > enter_db) {
+                follow_active = true;
+              }
+            } else {
+              if (abs_yaw <= exit_db) {
+                follow_active = false;
+              }
             }
-          }
-          if (follow_active) {
-            /* 基于 BMI088 真实角速度预测物理刹停角：θ_stop = ω|ω|/(2*a_brake)
-             * 起步 ω=0 时全速冲刺不限速；高速接近 0° 时自动提前 ABS 反向轻刹；低速 ω²≈0 不拖尾 */
-            float stop_deg = 0.0f;
-            if (g_follow_brake_acc > 0.5f) {
-              stop_deg = (gyro_rad_s * fabsf(gyro_rad_s)) /
-                         (2.0f * g_follow_brake_acc) * (1.0f / DEG2RAD);
+
+            if (follow_active) {
+              const float abs_rad = abs_yaw * DEG2RAD;
+              float w_mag = g_follow_kp * abs_yaw;
+              if (g_follow_brake_acc > 0.5f) {
+                const float w_sqrt = sqrtf(2.0f * g_follow_brake_acc * abs_rad);
+                if (w_sqrt < w_mag) {
+                  w_mag = w_sqrt;
+                }
+              }
+              /* 若真实角速度超过当前轨迹速度，柔和压低目标值制动，但始终保持 >=0 不反转抱死 */
+              const float sgn = (gcmd.yaw_deg >= 0.0f) ? 1.0f : -1.0f;
+              const float gyro_along = gyro_rad_s * sgn;
+              if (g_follow_kd > 0.0f && gyro_along > w_mag) {
+                w_mag -= g_follow_kd * (gyro_along - w_mag);
+                if (w_mag < 0.0f) {
+                  w_mag = 0.0f;
+                }
+              }
+              if (w_mag > g_follow_max_wz) {
+                w_mag = g_follow_max_wz;
+              }
+              cmd.wz_rad_s = sgn * w_mag;
             }
-            float wz = g_follow_kp * (gcmd.yaw_deg - stop_deg) - g_follow_kd * gyro_rad_s;
-            if (fabsf(wz) < 0.15f) {
-              /* 屏蔽 <0.15 rad/s (~8 rpm) 的微指令，避免在 0 速附近正负翻转触发 ±kc 抖动 */
-              wz = 0.0f;
-            } else if (wz > g_follow_max_wz) {
-              wz = g_follow_max_wz;
-            } else if (wz < -g_follow_max_wz) {
-              wz = -g_follow_max_wz;
-            }
-            cmd.wz_rad_s = wz;
           }
         } else {
           follow_active = false;

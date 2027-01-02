@@ -19,7 +19,7 @@ float g_c620_speed_limit_a = 8.0f;
 float g_c620_speed_kp = 95.0f;
 float g_c620_speed_ki = 25.0f;
 float g_c620_speed_kd = 0.0f;
-float g_c620_speed_kf = 2.0f;
+float g_c620_speed_kf = 1.2f;
 /* 动态功率模型参数（已用彩屏功率计实测稳态拟合，底盘 120 W 留 5 W 安全裕量） */
 float g_power_k0 = 0.28f;
 float g_power_k1 = 0.030f;
@@ -30,13 +30,13 @@ float g_power_limit_w = 115.0f; /* 目标总功率上限 (W) */
 /* 调试观测：预测总功率 & 缩放系数 */
 float g_power_pred_w = 0.0f;
 float g_power_scale = 1.0f;
-/* 逐轮库伦静摩擦前馈：全重 + 胶轮落地实测标定。
+/* 逐轮库伦静摩擦前馈：全重 + 152mm 大胶轮落地多档扫速重标定。
  * 下标与 CAN ID 一致：[0]=ID1/左前  [1]=ID2/右前  [2]=ID3/左后  [3]=ID4/右后 */
-float g_c620_speed_kc[APP_C620_MOTOR_NUM] = {400.0f, 650.0f, 380.0f, 280.0f};
+float g_c620_speed_kc[APP_C620_MOTOR_NUM] = {320.0f, 380.0f, 440.0f, 200.0f};
 float g_c620_speed_integral_ratio = 0.6f;
 
-float g_c620_ramp_inc = 2.0f;
-float g_c620_ramp_dec = 3.5f;
+float g_c620_ramp_inc = 1.2f;
+float g_c620_ramp_dec = 2.2f;
 
 float g_c620_target_rpm[APP_C620_MOTOR_NUM] = {0};
 
